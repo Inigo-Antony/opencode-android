@@ -498,8 +498,9 @@ install_opencode() {
   # the session database), so refuse a version change without a fresh
   # (<24 h) container backup. `oc backup` on the Termux side produces
   # opencode-android-backup-*.tar.gz and keeps the newest 2. FORCE=1 overrides.
+  local bdir="${OPENCODE_BACKUP_DIR:-/data/data/com.termux/files/home}"
   if [ -n "$v" ] && [ "${FORCE:-0}" != "1" ] \
-     && ! find /data/data/com.termux/files/home -maxdepth 1 \
+     && ! find "$bdir" -maxdepth 1 \
           -name 'opencode-android-backup-*.tar.gz' -mmin -1440 2>/dev/null | grep -q .
   then
     fail "Refusing to change the installed opencode version (${v} -> ${OPENCODE_VERSION}) without a fresh (<24 h) container backup."

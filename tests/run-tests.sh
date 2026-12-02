@@ -472,7 +472,48 @@ node -e 'const fs=require("fs");const c=JSON.parse(fs.readFileSync("opencode.jso
 cfg doctor >/dev/null
 chk "v2/changed-files-removed" "undefined" "$(node -pe 'JSON.parse(require("fs").readFileSync("opencode.json","utf8")).agent.build.tools["changed-files"] ?? "undefined"')"
 
-# 21. README test-count ratchet: the badge and the repo-layout line must match
+# 35. rework R1: opencode pin present and overridable
+grepchk "r1/pin-constant" '^OPENCODE_PIN="1.19.6"$' "$REPO_DIR/setup-opencode.sh"
+grepchk "r1/pin-default-override" 'OPENCODE_VERSION="\${OPENCODE_VERSION:-\$OPENCODE_PIN}"' "$REPO_DIR/setup-opencode.sh"
+chk "r1/pin-resolves-default" "1.19.6" "$(eval "$(grep -E '^OPENCODE_(PIN|VERSION)=' "$REPO_DIR/setup-opencode.sh")"; echo "$OPENCODE_VERSION")"
+chk "r1/pin-overridable" "latest" "$(export OPENCODE_VERSION=latest; eval "$(grep -E '^OPENCODE_(PIN|VERSION)=' "$REPO_DIR/setup-opencode.sh")"; echo "$OPENCODE_VERSION")"
+
+# 36. rework R2: launcher parses and carries the server-password wiring
+chk "r2/oc-syntax" "0" "$(bash -n "$REPO_DIR/bin/oc" >/dev/null 2>&1; echo $?)"
+grepchk "r2/oc-server-password" 'OPENCODE_SERVER_PASSWORD' "$REPO_DIR/bin/oc"
+
+# 37. rework R6: backup guard — version change aborts without a fresh backup,
+# proceeds with a fresh one or with FORCE=1. Stubs keep this network-free and
+# independent of the host's installed opencode.
+sed -n '/^# Version pin (rework R1)/,/^OPENCODE_VERSION=/p' "$REPO_DIR/setup-opencode.sh" > "$WORK/r6lib.sh"
+sed -n '/^# ---------- 1. opencode (pinned, rework R1)/,/^}/p' "$REPO_DIR/setup-opencode.sh" >> "$WORK/r6lib.sh"
+mkdir -p "$WORK/r6bin"
+printf '#!/usr/bin/env bash\necho "opencode v2.4.3"\n' > "$WORK/r6bin/opencode"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/r6bin/curl"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/r6bin/npm"
+chmod +x "$WORK/r6bin"/*
+R6_PRELUDE='log(){ printf "[log] %s\n" "$*"; }; fail(){ printf "[fail] %s\n" "$*" >&2; }; need(){ command -v "$1" >/dev/null 2>&1; }'
+mkdir -p "$WORK/r6-empty"
+OUT="$(OPENCODE_BACKUP_DIR="$WORK/r6-empty" PATH="$WORK/r6bin:$PATH" bash -c "$R6_PRELUDE; source \"\$1\"; install_opencode" _ "$WORK/r6lib.sh" 2>&1)"
+chk "r6/guard-aborts" "1" "$?"
+chk "r6/guard-message" "yes" "$(echo "$OUT" | grep -q 'Refusing to change the installed opencode version' && echo yes || echo no)"
+mkdir -p "$WORK/r6-backup"
+touch "$WORK/r6-backup/opencode-android-backup-20261202-000000.tar.gz"
+OUT="$(OPENCODE_BACKUP_DIR="$WORK/r6-backup" PATH="$WORK/r6bin:$PATH" bash -c "$R6_PRELUDE; source \"\$1\"; install_opencode" _ "$WORK/r6lib.sh" 2>&1)"
+chk "r6/backup-proceeds" "yes" "$(echo "$OUT" | grep -q 'Installing opencode' && echo yes || echo no)"
+OUT="$(OPENCODE_BACKUP_DIR="$WORK/r6-empty" FORCE=1 PATH="$WORK/r6bin:$PATH" bash -c "$R6_PRELUDE; source \"\$1\"; install_opencode" _ "$WORK/r6lib.sh" 2>&1)"
+chk "r6/force-proceeds" "yes" "$(echo "$OUT" | grep -q 'Installing opencode' && echo yes || echo no)"
+
+# 38. rework R8: no secrets reach opencode.json or the generators
+nogrepchk "r8/no-server-password-in-json" 'OPENCODE_SERVER_PASSWORD' opencode.json
+nogrepchk "r8/no-server-password-in-setup" 'OPENCODE_SERVER_PASSWORD' "$REPO_DIR/setup-opencode.sh"
+if grep -qE '"[A-Za-z0-9+/]{40,}={0,2}"' opencode.json; then
+  FAIL=$((FAIL+1)); echo "FAIL: r8/no-long-secret-blob (40+ base64-looking chars inside opencode.json)"
+else
+  PASS=$((PASS+1))
+fi
+
+# 39. README test-count ratchet: the badge and the repo-layout line must match
 # the real suite size, so docs cannot drift stale again (they said "29 checks"
 # long after the suite passed that). EXPECTED includes these two checks.
 EXPECTED=$((PASS+2))
