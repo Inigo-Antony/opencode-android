@@ -494,6 +494,20 @@ install_opencode() {
     log "opencode already installed: $v (pin \$OPENCODE_PIN/$OPENCODE_VERSION)"
     return 0
   fi
+  # rework R6: switching versions is a migration event (OpenCode 2 migrates
+  # the session database), so refuse a version change without a fresh
+  # (<24 h) container backup. `oc backup` on the Termux side produces
+  # opencode-android-backup-*.tar.gz and keeps the newest 2. FORCE=1 overrides.
+  if [ -n "$v" ] && [ "${FORCE:-0}" != "1" ] \
+     && ! find /data/data/com.termux/files/home -maxdepth 1 \
+          -name 'opencode-android-backup-*.tar.gz' -mmin -1440 2>/dev/null | grep -q .
+  then
+    fail "Refusing to change the installed opencode version (${v} -> ${OPENCODE_VERSION}) without a fresh (<24 h) container backup."
+    echo "  - reason: OpenCode 2 migrates the session database; a failed switch can cost your sessions" >&2
+    echo "  - fix: run \`oc backup\` on the Termux side, wait for it to finish, then re-run setup" >&2
+    echo "  - or re-run with FORCE=1 to proceed without a backup" >&2
+    exit 1
+  fi
   log "Installing opencode ($OPENCODE_VERSION; found: ${v:-none})"
   if [ "$OPENCODE_VERSION" = "latest" ]; then
     curl -fsSL https://opencode.ai/install | bash || npm install -g opencode-ai || return 1

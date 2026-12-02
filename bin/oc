@@ -76,11 +76,23 @@ case "${1:-}" in
     command -v termux-wake-unlock >/dev/null 2>&1 && termux-wake-unlock
     ;;
   backup)
-    echo "oc backup is implemented with R6; re-pull bin/oc after that lands" >&2
-    exit 1
+    if tmux has-session -t "$SESSION" 2>/dev/null; then
+      echo "note: backend is running; for a fully consistent backup run 'oc stop' first" >&2
+    fi
+    out="$HOME/opencode-android-backup-$(date +%Y%m%d-%H%M%S).tar.gz"
+    echo "backing up container to $out (this takes several minutes)" >&2
+    if proot-distro backup "$DISTRO" --output "$out"; then
+      # keep newest 2 (rework R6)
+      ls -1t "$HOME"/opencode-android-backup-*.tar.gz 2>/dev/null | tail -n +3 \
+        | while IFS= read -r old; do rm -f "$old"; done
+      echo "backup done: $out"
+    else
+      echo "proot-distro backup failed; run 'proot-distro backup --help' in Termux and check the --output flag" >&2
+      exit 1
+    fi
     ;;
   *)
-    echo "usage: oc [tui|web|status|stop]" >&2
+    echo "usage: oc [tui|web|status|stop|backup]" >&2
     exit 1
     ;;
 esac
