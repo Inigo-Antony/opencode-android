@@ -31,12 +31,28 @@ if [ -z "${TERMUX_VERSION:-}" ] && [ ! -d "/data/data/com.termux" ]; then
   exit 1
 fi
 command -v proot-distro >/dev/null 2>&1 || {
-  log "Installing proot-distro"
-  if pkg update -y && pkg install -y proot-distro; then :; else
-    fail "pkg install proot-distro failed"
+  log "Installing proot-distro + tmux (rework R2: tmux keeps the opencode backend alive)"
+  if pkg update -y && pkg install -y proot-distro tmux; then :; else
+    fail "pkg install proot-distro tmux failed"
     exit 1
   fi
 }
+
+# ---------- oc: Termux-side launcher (rework R2) ----------
+# Installed to $PREFIX/bin so `oc` works from any Termux prompt. When piped
+# via curl|bash there is no local bin/oc, so fetch it from the repo instead.
+log "Installing oc launcher"
+mkdir -p "$PREFIX/bin"
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/bin/oc" ]; then
+  cp "$SCRIPT_DIR/bin/oc" "$PREFIX/bin/oc"
+elif [ -n "$BRANCH" ]; then
+  curl -fsSL "$REPO_URL/raw/$BRANCH/bin/oc" -o "$PREFIX/bin/oc" \
+    || { fail "could not fetch bin/oc from $REPO_URL"; exit 1; }
+else
+  curl -fsSL "$REPO_URL/raw/HEAD/bin/oc" -o "$PREFIX/bin/oc" \
+    || { fail "could not fetch bin/oc from $REPO_URL"; exit 1; }
+fi
+chmod 755 "$PREFIX/bin/oc"
 
 # ---------- distro ----------
 # proot-distro's 2026 Python rewrite moved containers from
@@ -110,8 +126,8 @@ proot-distro login "$DISTRO" -- /bin/bash -lc "set -e
 
 echo
 log "Done. To use:"
-echo "  proot-distro login $DISTRO        # enter the container"
-echo "  opencode                          # start a coding agent in any project dir"
+echo "  oc                                # wake-lock + backend + TUI (from Termux)"
+echo "  oc status | oc stop               # check or stop the backend"
 echo
 echo "One-project-per-repo?  cd to the repo inside proot and re-run:  bash /root/opencode-android/setup-opencode.sh"
 echo

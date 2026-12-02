@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# oc — daily entry point for opencode on this tablet (rework R2).
+#
+# Backend: 'opencode web' on 127.0.0.1:4096, running inside the proot distro
+# under a detached tmux session, so a crashed TUI never loses an agent run.
+# Client:  'opencode attach http://127.0.0.1:4096' (v1 syntax; opencode is
+# pinned to 1.x — see OPENCODE_PIN in setup-opencode.sh).
+#
+# The server password is generated once into Termux home (mode 600) and bound
+# into the container as a single file — never the whole Termux home; the
+# container stays sandboxed (docs/SECURITY.md).
+
+set -u
+
+DISTRO="${OC_ANDROID_DISTRO:-ubuntu}"
+SESSION="oc"
+PORT=4096
+URL="http://127.0.0.1:$PORT"
+PW_HOST="$HOME/.config/opencode-android/server.env"
+PW_GUEST="/root/.oc-server.env"
+
+port_up() { timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$PORT" 2>/dev/null; }
+
+ensure_password() {
+  [ -f "$PW_HOST" ] && return 0
+  mkdir -p "${PW_HOST%/*}"
+  umask 177
+  echo "export OPENCODE_SERVER_PASSWORD=$(head -c 24 /dev/urandom | base64 | tr -d '\n')" > "$PW_HOST"
+}
+
+ensure_tmux() {
+  command -v tmux >/dev/null 2>&1 || {
+    echo "tmux missing in Termux: pkg install tmux (or re-run bootstrap.sh)" >&2
+    exit 1
+  }
+}
+
+backend_start() {  # reuse the running server when the port answers
+  port_up && return 0
+  ensure_password
+  ensure_tmux
+  tmux new-session -d -s "$SESSION" \
+    "proot-distro login $DISTRO --bind $PW_HOST:$PW_GUEST -- /bin/bash -c \". $PW_GUEST; export BROWSER=true; exec opencode web --hostname 127.0.0.1 --port $PORT\""
+  for _ in $(seq 1 15); do port_up && return 0; sleep 1; done
+  echo "backend did not come up; inspect: tmux attach -t $SESSION" >&2
+  return 1
+}
+
+in_distro() {  # run a shell command inside the container, password loaded
+  proot-distro login "$DISTRO" --bind "$PW_HOST:$PW_GUEST" -- /bin/bash -c ". $PW_GUEST; $*"
+}
+
+case "${1:-}" in
+  ""|tui)
+    command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock
+    backend_start || exit 1
+    in_distro "exec opencode attach $URL"
+    ;;
+  web)
+    backend_start || exit 1
+    echo "$URL"
+    ;;
+  status)
+    if port_up; then echo "backend: up   ($URL)"; else echo "backend: down"; fi
+    if tmux has-session -t "$SESSION" 2>/dev/null; then
+      echo "tmux:    session '$SESSION' running"
+    else
+      echo "tmux:    no session"
+    fi
+    printf 'version: '
+    in_distro "opencode --version" 2>/dev/null || echo unknown
+    ;;
+  stop)
+    tmux kill-session -t "$SESSION" 2>/dev/null || true
+    echo "backend stopped"
+    command -v termux-wake-unlock >/dev/null 2>&1 && termux-wake-unlock
+    ;;
+  backup)
+    echo "oc backup is implemented with R6; re-pull bin/oc after that lands" >&2
+    exit 1
+    ;;
+  *)
+    echo "usage: oc [tui|web|status|stop]" >&2
+    exit 1
+    ;;
+esac
