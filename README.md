@@ -38,15 +38,20 @@ instructions, anti-hang shell rules, secure-by-default config, and a
    ~1–2 GB storage, ~15 min on Wi-Fi. Installs proot-distro + Ubuntu, the
    sandbox (no Termux-home access), Node 20, opencode and the full stack.
 
-3. Use it (per project):
+3. Use it (from Termux):
 
    ```bash
-   proot-distro login ubuntu                      # enter the sandbox
-   mkdir -p ~/my-project && cd ~/my-project
-   git init                                       # setup must run in a git repo
-   bash /root/opencode-android/setup-opencode.sh
-   opencode
+   oc                # wake lock + start backend if needed + attach the TUI
+   oc web            # backend up + print http://127.0.0.1:4096 for Chrome
+   oc status         # backend / tmux session / opencode version
+   oc stop           # stop the backend, release the wake lock
    ```
+
+   The backend (`opencode web` on 127.0.0.1:4096) runs detached in a tmux
+   session inside the container, so a crashed TUI never loses an agent run.
+   Per-project config stays as before: `cd` into a project inside proot and
+   run `bash /root/opencode-android/setup-opencode.sh` when you want its
+   per-project setup (needs a git repo).
 
 4. Model (one-time inside opencode):
    - OpenCode Go: `/connect` → OpenCode Go → paste key from
@@ -112,9 +117,10 @@ each run additionally stamps a rolling backup into `opencode.json.bak.*`
   `echo 'nameserver 8.8.8.8' > /etc/resolv.conf`
 - **`Node reports platform=android`**: you're on Termux Node; run everything
   inside the proot distro (the setup refuses Termux Node by design).
-- **Session killed with `signal 9`**: Android 12+ phantom process killer →
-  `termux-wake-lock`, keep Termux in the foreground. Details:
-  `docs/ANDROID-TIPS.md`.
+- **Session killed with `signal 9`**: Android 12+ phantom process killer —
+  wake lock is **not** the fix. Apply the phantom-killer adb settings and set
+  Termux battery to Unrestricted (one-time steps in `docs/ANDROID-TIPS.md` §1);
+  `oc` takes a wake lock anyway to keep the CPU awake.
 - **RAM is the limit** on small phones: no browser E2E / Docker stacks in proot
   (run those in cloud/CI, see `docs/VIBE-PROJECTS.md`).
 - **Security**: the proot container is the real boundary (no `--termux-home`

@@ -5,12 +5,20 @@ daily use by the community). This file assumes the setup from this repo.
 
 ## 1. The phantom process killer (signal 9)
 Android 12+ reaps background processes; leave Termux mid-agent-run and you may
-find the session killed with `signal 9`.
+find the session killed with `signal 9`. Wake lock is **not** the fix — it only
+holds CPU wake locks, it does not stop the phantom process killer.
 
-- Run `termux-wake-lock` (or acquire it in Termux's notification) before long runs.
+Phantom process killer (Android 12+), do once:
+- Android 14+: Developer options, "Disable child process restrictions" (if present), or:
+  adb shell settings put global settings_enable_monitor_phantom_procs false
+- Android 12 to 13:
+  adb shell "/system/bin/device_config set_sync_disabled_for_tests persistent"
+  adb shell "/system/bin/device_config put activity_manager max_phantom_processes 2147483647"
+Also set Termux battery usage to Unrestricted.
+
+- `oc` still takes a wake lock before long runs — that keeps the CPU awake
+  while the agent works, it just is not the signal-9 fix.
 - Keep Termux in the foreground during heavy tasks.
-- If you can use adb (`adb shell am set-standby-bucket com.termux active`) or a
-  "no battery optimization" toggle for Termux, do it.
 - Inside proot, use an idempotent workflow: GSD/plan files on disk mean a fresh
   session can resume without loss.
 

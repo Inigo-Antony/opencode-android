@@ -132,7 +132,7 @@ echo
 echo "One-project-per-repo?  cd to the repo inside proot and re-run:  bash /root/opencode-android/setup-opencode.sh"
 echo
 echo "Phone tips:"
-echo "  - run  termux-wake-lock  (or enable it in a Termux notification) so the"
-echo "    Android phantom process killer does not SIGKILL long agent runs"
+echo "  - signal 9 (Android phantom process killer) is NOT fixed by wake lock;"
+echo "    apply the one-time adb fix + battery Unrestricted in docs/ANDROID-TIPS.md §1"
 echo "  - keep Termux in the foreground during heavy tasks; RAM is the real limit"
 echo "  - full notes: docs/ANDROID-TIPS.md in the repo"
