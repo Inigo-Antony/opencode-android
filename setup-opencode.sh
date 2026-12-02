@@ -506,6 +506,13 @@ install_opencode() {
 }
 
 # ---------- 2 + model selection ----------
+# Fallback roles, verified against https://opencode.ai/inference/go/v1/models
+# on 2026-12-02 (rework R5; v1 has no fallback chain, switch via /models):
+#   plan fallback      opencode-go/deepseek-v4.1-flash (cheap, 1M ctx)
+#   build, hard tasks  opencode-go/kimi-k3.1-pro      (mid price, 1M ctx)
+#   build, cheap alt   opencode-go/minimax-m3         (low price, 1M ctx)
+# glm-5.2 and kimi-k2.7-code are NOT listed by the endpoint — never write
+# unlisted ids. Full table: .planning/rework-models.md
 # OpenCode Go detection: creds live in auth.json (written by `/connect`).
 detect_go_auth() {
   local f="$HOME/.local/share/opencode/auth.json"
