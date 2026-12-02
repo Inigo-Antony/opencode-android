@@ -58,6 +58,15 @@ DCP_VERSION="${DCP_VERSION:-3.2.1}"
 # shell-strategy vendored at its pinned commit (the old /trunk/ URL floated)
 SHELL_STRATEGY_URL="https://raw.githubusercontent.com/JRedeker/opencode-shell-strategy/1303f24df1649202834e052f1d66560ed186e413/shell_strategy.md"
 
+# Version pin (rework R1): v2's native TUI renderer (OpenTUI) is fragile on
+# Android, so setup holds opencode at a vetted 1.x. OPENCODE_VERSION overrides
+# (a specific version or 'latest' — the official installer resolves latest as
+# the newest 1.x and refuses 2.x). Pin chosen 2026-12-02: 1.19.6 = newest 1.x
+# release at least 14 days old (published 2026-11-17). Upgrade deliberately:
+# bump the pin after a fresh backup, or run once with OPENCODE_VERSION=latest.
+OPENCODE_PIN="1.19.6"
+OPENCODE_VERSION="${OPENCODE_VERSION:-$OPENCODE_PIN}"
+
 RESULTS=()
 log()    { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 ok()     { printf '\033[1;32m[ok]\033[0m %s\n' "$*"; }
@@ -472,14 +481,26 @@ backup_config() {
     while IFS= read -r old; do rm -f "$old"; done
 }
 
-# ---------- 1. opencode ----------
+# ---------- 1. opencode (pinned, rework R1) ----------
+# The official installer self-checks (exits 0 when the requested version is
+# already installed) and refuses 2.x, so it is the pin-safe path. The
+# pre-check here avoids a network round-trip on plain re-runs. The pinned
+# binary lands in ~/.opencode/bin, first in PATH, shadowing any other
+# opencode on the box (e.g. an npm @opencode/cli shim in /usr/bin).
 install_opencode() {
-  if need opencode; then
-    log "opencode already installed: $(opencode --version 2>/dev/null || echo unknown)"
+  local v
+  v="$(opencode --version 2>/dev/null | awk 'NR==1{print $NF}' | sed 's/^v//' || true)"
+  if [ "$v" = "$OPENCODE_VERSION" ]; then
+    log "opencode already installed: $v (pin \$OPENCODE_PIN/$OPENCODE_VERSION)"
     return 0
   fi
-  log "Installing opencode"
-  curl -fsSL https://opencode.ai/install | bash || npm install -g opencode-ai || return 1
+  log "Installing opencode ($OPENCODE_VERSION; found: ${v:-none})"
+  if [ "$OPENCODE_VERSION" = "latest" ]; then
+    curl -fsSL https://opencode.ai/install | bash || npm install -g opencode-ai || return 1
+  else
+    curl -fsSL https://opencode.ai/install | bash -s -- --version "$OPENCODE_VERSION" \
+      || npm install -g "opencode-ai@${OPENCODE_VERSION}" || return 1
+  fi
   hash -r
   need opencode || { fail "opencode not on PATH. Add: export PATH=\"\$HOME/.opencode/bin:\$PATH\""; return 1; }
 }
@@ -936,6 +957,8 @@ run_step "config doctor" "0" doctor
 echo
 log "Summary"
 for r in "${RESULTS[@]}"; do echo "  - $r"; done
+_oc_ver="$(opencode --version 2>/dev/null | awk 'NR==1{print $NF}' | sed 's/^v//')"
+log "opencode version: ${_oc_ver:-not installed}"
 
 if printf '%s\n' "${RESULTS[@]}" | grep -q 'config doctor: FAILED' || printf '%s\n' "${RESULTS[@]}" | grep -q 'security profile: FAILED'; then
   if [ "${UNLOCK:-0}" = "1" ]; then
