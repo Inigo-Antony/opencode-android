@@ -29,16 +29,10 @@
     "mdns": false
   },
   "plugin": [
-    ".opencode/plugins/graphify.js",
-    "ecc-universal@2.2.3",
-    ".opencode/plugins/env-doctor.js",
     "@tarquinen/opencode-dcp@3.2.1",
     "@hueyexe/opencode-ensemble@0.18.0"
   ],
   "plugins": [
-    ".opencode/plugins/graphify.js",
-    "ecc-universal@2.2.3",
-    ".opencode/plugins/env-doctor.js",
     "@tarquinen/opencode-dcp@3.2.1",
     "@hueyexe/opencode-ensemble@0.18.0"
   ],
@@ -56,8 +50,7 @@
         "write": true,
         "edit": true,
         "bash": true,
-        "read": true,
-        "changed-files": true
+        "read": true
       },
       "model": "opencode-go/glm-5.3-flash"
     },

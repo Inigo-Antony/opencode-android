@@ -6,3 +6,4 @@ opencode.json.bak.*
 .opencode/node_modules/
 graphify-out/
 .planning/graphs/
+opencode.json.orig

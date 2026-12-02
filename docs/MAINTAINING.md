@@ -47,8 +47,12 @@ bash -n <script>.sh         # syntax check for any Bash edit
   strict-JSON semantics when reading or writing it.
 - **`plugin` and `plugins` keys must always be kept identical** in the
   generated config (`syncPlugins()`); OpenCode 1 reads `plugin`, OpenCode 2
-  reads `plugins`. `syncPlugins` also normalizes bare ECC plugin names to
-  their pinned form.
+  reads `plugins`. `syncPlugins` repairs v1-era configs: it drops
+  `ecc-universal` in any spelling, strips local-path entries (auto-discovered,
+  and a v2 npm-spec failure), normalizes the bare dcp spec to its pin, and
+  dedupes. `cfg plugin add` rejects local paths for the same reason. `cfg ecc`
+  and the doctor also prune the `changed-files` tool from the build agent —
+  it came from ecc-universal, which is no longer installed.
 - `setup-opencode.sh` must stay **idempotent**: re-running repairs
   `opencode.json` every time. `cfg base` uses `??=` so an existing `model` is
   never clobbered (except `--replace-default` swaps the `opencode/big-pickle`
@@ -146,6 +150,39 @@ bash -n <script>.sh         # syntax check for any Bash edit
 - The proot container is the real security boundary; deny rules are a
   seatbelt. Never add `--termux-home` binds to logins.
 
+## OpenCode v2 compatibility
+
+The repo targets **both runtimes (v1 + v2)**; nothing here is v2-only. v2 loads
+plugins from `.opencode/plugins/` exactly like v1 (auto-discovery). A
+local file listed in `plugin`/`plugins` is instead resolved as an npm spec and
+fails with `NpmInstallFailedError`. Policy: **never list local plugin files**;
+let auto-discovery load `graphify.js` and `env-doctor.js`. `cfg plugin add`
+rejects path-like specs (`.`, `./`, `../`, `/`, `~`, `file:`) to prevent
+regressions.
+
+`syncPlugins()` is the repair path on every doctor/ecc/plugin-add:
+
+- **REMOVAL:** any `ecc-universal` spelling (bare, pinned, `@latest`). It
+  imports the v1 SDK (`@opencode-ai/plugin`); v2 renamed the package
+  (`@opencode/plugin`) and no v2 build exists (npm `latest` is 2.2.3). It
+  provided the `changed-files` tool, so `cfg ecc`/doctor prune that tool entry.
+- **PINS:** bare `@tarquinen/opencode-dcp` → `@tarquinen/opencode-dcp@3.2.1`
+  (`DCP_VERSION` in Bash, hardcoded in the embedded JS). Unpinned npm plugins
+  are cached once and never auto-update (opencode #6774); bare+pinned was a
+  duplicate pair.
+- **STRIP:** local-path entries (above), then dedupe. Both keys always end
+  identical.
+
+The `mcp.<name>` object shape (`type`/`url`/`enabled`) is v1-shaped on purpose:
+v2 normalizes it, and it is the only shape both runtimes accept.
+
+**Root-down discovery caveat:** v2 merges ancestor `opencode.json` files into a
+project. Keep ancestor directories (e.g. `$HOME`) free of stray configs; an
+intentional global seatbelt file there will apply everywhere below it. MCP
+duplicate connections across projects are v2's shared background service
+connecting the same server once per active location — not a config duplication
+bug, and not fixable from this repo.
+
 ## Supply-chain pins (audit F7)
 
 All external sources are pinned to exact versions/SHAs:
@@ -155,15 +192,14 @@ All external sources are pinned to exact versions/SHAs:
 | get-shit-done-cc | `@${GSD_VERSION}` = 1.42.3 | `install_gsd` |
 | graphify (PyPI) | `graphifyy==0.9.111` | `install_graphify` (uv/pipx/pip) |
 | everything-claude-code | SHA `3f14a10…` | `install_ecc` |
-| @tarquinen/opencode-dcp | `@${DCP_VERSION}` = 3.2.1 | `install_extras` |
-| ecc-universal | `@2.2.3` (`ECC_PLUGIN_PIN`) | `syncPlugins` |
+| @tarquinen/opencode-dcp | `@${DCP_VERSION}` = 3.2.1 | `install_extras`, normalized by `syncPlugins` |
 | opencode-shell-strategy | SHA `1303f24…` | vendored to `.opencode/instructions/shell-strategy.md` |
 | obsidian-skills | tracks `main` (deliberate) | `install_obsidian_skills` |
 | @hueyexe/opencode-ensemble | `@0.18.0` | `install_extras` |
 
 All pins are env-overridable (`GSD_VERSION`, `GRAPHIFY_VERSION`, `ECC_REF`,
-`DCP_VERSION`). `syncPlugins` normalizes any bare or older-pinned
-`ecc-universal` spelling to the current pin, so re-runs migrate old configs.
+`DCP_VERSION`). `syncPlugins` normalizes bare dcp specs to the pin and removes
+`ecc-universal` from existing configs, so re-runs migrate old installs.
 When bumping a pin, update the version in `setup-opencode.sh` only.
 
 ## ECC cache (audit F8)

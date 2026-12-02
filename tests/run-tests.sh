@@ -152,8 +152,9 @@ chk "persist-path/export-line" "1" "$(grep -cF 'export PATH="$HOME/.opencode/bin
 awk '/cat > \.opencode\/plugins\/env-doctor\.js <<.*JS/{f=1;next} f&&/^JS$/{exit} f{print}' \
   "$REPO_DIR/setup-opencode.sh" > "$WORK/env-doctor.mjs"
 node --check "$WORK/env-doctor.mjs" || { FAIL=$((FAIL+1)); echo "FAIL: env-doctor.js does not parse"; }
-grepchk "env-doctor/registered" 'cfg plugin add "\.opencode/plugins/env-doctor\.js"' "$REPO_DIR/setup-opencode.sh"
 grepchk "env-doctor/probe" '\[env-doctor\]' "$WORK/env-doctor.mjs"
+# v2: local plugin files are auto-discovered; never list them in the config
+nogrepchk "env-doctor/not-registered" 'cfg plugin add "\.opencode/plugins/env-doctor\.js"' "$REPO_DIR/setup-opencode.sh"
 awk '/^const REMINDER =/{f=1} f{print} f&&/;$/{exit}' "$WORK/env-doctor.mjs" > "$WORK/reminder.txt"
 if grep -qE '\$\(|`' "$WORK/reminder.txt"; then FAIL=$((FAIL+1)); echo "FAIL: env-doctor probe contains \$( ) or backticks"; else PASS=$((PASS+1)); fi
 
@@ -404,16 +405,10 @@ grepchk "f7/graphify-pinned" 'graphifyy==\${GRAPHIFY_VERSION}' "$REPO_DIR/setup-
 nogrepchk "f7/graphify-bare-install" 'install graphifyy$' "$REPO_DIR/setup-opencode.sh"
 grepchk "f7/ecc-ref-pin" 'ECC_REF:-3f14a10' "$REPO_DIR/setup-opencode.sh"
 grepchk "f7/dcp-pinned" 'opencode-dcp@\${DCP_VERSION}' "$REPO_DIR/setup-opencode.sh"
-grepchk "f7/ecc-universal-pinned" "ECC_PLUGIN_PIN = 'ecc-universal@2.2.3'" "$REPO_DIR/setup-opencode.sh"
 grepchk "f7/shell-strategy-sha" '1303f24df1649202834e052f1d66560ed186e413' "$REPO_DIR/setup-opencode.sh"
 nogrepchk "f7/no-floating-instruction" 'cfg instruction --add "\$SHELL_STRATEGY_URL"' "$REPO_DIR/setup-opencode.sh"
 grepchk "f8/ecc-cache" 'opencode-android/ecc' "$REPO_DIR/setup-opencode.sh"
 grepchk "f8/ecc-refresh-escape" 'ECC_REFRESH' "$REPO_DIR/setup-opencode.sh"
-# syncPlugins migrates bare + old-pinned ECC plugin spellings to the current pin
-rm -f opencode.json
-node -e 'const fs=require("fs");fs.writeFileSync("opencode.json",JSON.stringify({plugin:["ecc-universal","ecc-universal@2.2.2"]}))'
-cfg plugin add "other-plugin" >/dev/null
-chk "f7/plugin-pin-migrated" '["ecc-universal@2.2.3","other-plugin"]' "$(node -pe 'JSON.stringify(JSON.parse(require("fs").readFileSync("opencode.json","utf8")).plugin)')"
 # instruction --remove drops a retired source and can delete the key entirely
 rm -f opencode.json
 cfg instruction --add "retired-url" >/dev/null
@@ -453,6 +448,29 @@ nogrepchk "f12/no-web-deny" 'web-deny' "$REPO_DIR/docs/SECURITY.md"
 # README documents ensemble's RAM/token cost next to the flag
 grepchk "f9/ensemble-cost-note" 'RAM and tokens' "$REPO_DIR/README.md"
 grepchk "f9/maintaining-ensemble-note" 'multiplies RAM and token' "$REPO_DIR/docs/MAINTAINING.md"
+
+# 34. v2 plugin repair: local paths and ecc-universal stripped, dcp pinned and
+# deduped, both plugin keys identical, and doctor is idempotent.
+rm -f opencode.json
+node -e 'const fs=require("fs");fs.writeFileSync("opencode.json",JSON.stringify({
+  plugin:[".opencode/plugins/graphify.js","ecc-universal@2.2.3","@tarquinen/opencode-dcp","@tarquinen/opencode-dcp@3.2.1",".opencode/plugins/env-doctor.js"],
+  plugins:["ecc-universal","@tarquinen/opencode-dcp","~/.config/opencode/plugins/x.ts","file:/tmp/x.js"]
+}))'
+cfg doctor >/dev/null
+chk "v2/plugins-clean" '["@tarquinen/opencode-dcp@3.2.1"]' "$(node -pe 'JSON.stringify(JSON.parse(require("fs").readFileSync("opencode.json","utf8")).plugins)')"
+chk "v2/plugin-equals-plugins" "yes" "$(node -pe 'const c=JSON.parse(require("fs").readFileSync("opencode.json","utf8"));JSON.stringify(c.plugin)===JSON.stringify(c.plugins)?"yes":"mismatch"')"
+# cfg plugin add must not reintroduce a local-path entry
+BEFORE_PLUGINS=$(node -pe 'JSON.stringify(JSON.parse(require("fs").readFileSync("opencode.json","utf8")).plugins)')
+cfg plugin add ".opencode/plugins/graphify.js" >/dev/null 2>&1
+chk "v2/plugin-add-local-rejected" "$BEFORE_PLUGINS" "$(node -pe 'JSON.stringify(JSON.parse(require("fs").readFileSync("opencode.json","utf8")).plugins)')"
+# doctor is idempotent: a second repair pass leaves the artifact byte-identical
+cfg doctor >/dev/null 2>&1 && cp opencode.json "$WORK/doctor-once.json"
+cfg doctor >/dev/null 2>&1
+chk "v2/doctor-idempotent" "same" "$(cmp -s opencode.json "$WORK/doctor-once.json" && echo same || echo changed)"
+# changed-files (the dropped ecc-universal tool) is pruned from existing configs
+node -e 'const fs=require("fs");const c=JSON.parse(fs.readFileSync("opencode.json","utf8"));c.agent={build:{mode:"primary",tools:{write:true,"changed-files":true}}};fs.writeFileSync("opencode.json",JSON.stringify(c))'
+cfg doctor >/dev/null
+chk "v2/changed-files-removed" "undefined" "$(node -pe 'JSON.parse(require("fs").readFileSync("opencode.json","utf8")).agent.build.tools["changed-files"] ?? "undefined"')"
 
 # 21. README test-count ratchet: the badge and the repo-layout line must match
 # the real suite size, so docs cannot drift stale again (they said "29 checks"

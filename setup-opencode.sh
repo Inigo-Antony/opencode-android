@@ -189,14 +189,28 @@ const save = c => fs.writeFileSync(F, JSON.stringify(c, null, 2) + '\n');
 // Keep the two plugin keys identical. OpenCode 1 reads "plugin", OpenCode 2
 // (Sept 2026) reads "plugins"; setting both makes the config portable across
 // both versions and re-runs.
-// Audit F7: the ECC plugin must be version-pinned. Normalize any bare (or
-// older-pinned) spelling found in an existing config to the current pin, so
-// re-runs migrate old configs and no duplicate version entries linger.
-const ECC_PLUGIN_PIN = 'ecc-universal@2.2.3';
-function syncPlugins(c) {
-  const norm = (x) => (/^ecc-universal(@.*)?$/.test(x) ? ECC_PLUGIN_PIN : x);
-  const p = [...new Set([...(c.plugin || []), ...(c.plugins || [])].map(norm))];
-  if (!p.length) return null;
+//
+// v2 compatibility (runs as a repair on every doctor/ecc/plugin-add):
+//  - Drop ecc-universal in any spelling: it imports the v1 SDK
+//    (@opencode-ai/plugin) and has no v2 build, so v2 can never load it.
+//  - Local plugin files (.opencode/plugins/*.js) are auto-discovered by both
+//    v1 and v2; listing them makes v2 treat the path as an npm spec and fail
+//    (NpmInstallFailedError). Strip local-path entries for the same reason.
+//  - Normalize the bare dcp spec to its pin: unpinned npm plugins are cached
+//    once and never auto-update, and a bare+pinned pair is a duplicate.
+const DCP_PLUGIN_PIN = '@tarquinen/opencode-dcp@3.2.1';
+const isLocalPluginPath = (x) => /^(?:\.|\/|~|file:)/.test(x);
+function syncPlugins(c, extra = []) {
+  if (!Array.isArray(c.plugin) && !Array.isArray(c.plugins) && !extra.length) return null;
+  const norm = (x) => {
+    if (/^ecc-universal(@.*)?$/.test(x)) return null;        // no v2 build exists
+    if (x === '@tarquinen/opencode-dcp') return DCP_PLUGIN_PIN;
+    return x;
+  };
+  const p = [...new Set([...(c.plugin || []), ...(c.plugins || []), ...extra]
+    .filter(x => typeof x === 'string' && !isLocalPluginPath(x))
+    .map(norm)
+    .filter(Boolean))];
   c.plugin = p; c.plugins = p;
   return p;
 }
@@ -270,8 +284,7 @@ try {
   }
   else if (cmd === 'ecc') {               // args: path to ECC's .opencode/opencode.json
     const c = load(); const src = args[0] && fs.existsSync(args[0]) ? load(args[0]) : {};
-    const p = syncPlugins({ plugin: [...(c.plugin || []), ...(c.plugins || []), ECC_PLUGIN_PIN] }) || [];
-    c.plugin = p; c.plugins = p;
+    syncPlugins(c);
     c.default_agent ??= 'build';
     // Token diet (audit F5): ECC ships ~26 subagents + 26 commands and every
     // entry is loaded into context each session. Keep the primaries plus an
@@ -301,6 +314,9 @@ try {
       const s = k === 'agent' ? srcA : srcC;
       if (Object.keys(s).length) c[k] = { ...s, ...(c[k] || {}) };
     }
+    // ecc-universal is dropped (v1-SDK import, no v2 build); its changed-files
+    // tool no longer exists, so never carry a dangling tool entry forward.
+    if (c.agent && c.agent.build && c.agent.build.tools) delete c.agent.build.tools['changed-files'];
     // Only ECC's short core instructions file is always-on; skills load on demand.
     const ins = '.opencode/instructions/INSTRUCTIONS.md';
     if (fs.existsSync(ins)) c.instructions = [...new Set([...(c.instructions || []), ins])];
@@ -388,8 +404,14 @@ try {
   else if (cmd === 'plugin') {            // args: add value
     const [flag, value] = args; const c = load();
     if (flag === 'add' && value) {
-      const p = syncPlugins({ plugin: [...(c.plugin || []), ...(c.plugins || []), value] }) || [];
-      c.plugin = p; c.plugins = p;
+      // Local plugin files are auto-discovered from .opencode/plugins/ by both
+      // OpenCode 1 and 2. A config entry makes v2 resolve the path as an npm
+      // spec and fail, so reject it here too (guard against reintroduction).
+      if (isLocalPluginPath(value)) {
+        console.error('[skip] local plugin paths are auto-discovered; do not list them: ' + value);
+      } else {
+        syncPlugins(c, [value]);
+      }
     }
     save(c);
   }
@@ -407,6 +429,9 @@ try {
     }
     // Point every {file:x} at a location that exists (repo root or .opencode/).
     syncPlugins(c);
+    // ecc-universal is dropped; clear any dangling changed-files tool entry a
+    // previous setup copied from ECC (repairs existing configs on doctor runs).
+    if (c.agent && c.agent.build && c.agent.build.tools) delete c.agent.build.tools['changed-files'];
     const missing = [];
     const out = JSON.stringify(c).replace(/\{file:([^}]+)\}/g, (m, p) => {
       const base = p.replace(/^\.opencode\//, '');
@@ -522,7 +547,6 @@ install_graphify() {
   graphify install --platform opencode || return 1   # global skill (NEVER bare: targets claude)
   graphify opencode install || return 1              # AGENTS.md + plugin in this repo
   if [ -f .opencode/plugins/graphify.js ]; then
-    cfg plugin add ".opencode/plugins/graphify.js"
     cfg instruction --add AGENTS.md
   fi
 }
@@ -754,7 +778,6 @@ export default {
   },
 };
 JS
-  cfg plugin add ".opencode/plugins/env-doctor.js"
 }
 
 # ---------- 7. extras: phone QoL + parallel teams ----------

@@ -10,14 +10,16 @@
 <p align="center">
   <img alt="Platform: Termux + proot-distro" src="https://img.shields.io/badge/Termux-proot--distro-3DDC84?logo=android&logoColor=white">
   <img alt="Stack: Bash" src="https://img.shields.io/badge/stack-Bash-4EAA25?logo=gnubash&logoColor=white">
-  <img alt="Tests: 128 checks" src="https://img.shields.io/badge/tests-128%20checks-brightgreen">
+  <img alt="Tests: 131 checks" src="https://img.shields.io/badge/tests-131%20checks-brightgreen">
   <img alt="Install: one-liner" src="https://img.shields.io/badge/install-one--liner-blue">
 </p>
 
 ---
 
 Works with an OpenCode Go subscription (auto-detected) or free Big Pickle, no
-key needed. Ships: opencode, GSD, graphify, ECC, MCPs (context7,
+key needed, and targets **OpenCode 1 and 2 (dual-runtime)**: the generated
+config keeps both `plugin` and `plugins`, uses the v1-shaped MCP entries, and
+ships dual-export plugins. Ships: opencode, GSD, graphify, ECC, MCPs (context7,
 parallel-search), per-agent models (plan = `glm-5.3`, build = `glm-5.3-flash`),
 dcp context pruning, ensemble parallel agent teams (pinned), obsidian-skills
 (global), an env-doctor PATH probe, lean per-turn repo
@@ -122,6 +124,12 @@ each run additionally stamps a rolling backup into `opencode.json.bak.*`
   `docs/SECURITY.md`.
 - `graphify` must be installed with `graphify install --platform opencode`,
   never bare (it targets Claude by default).
+- **OpenCode v2**: plugin files in `.opencode/plugins/` are auto-discovered by
+  both v1 and v2, so they are never listed in `opencode.json` (v2 would treat
+  the path as an npm spec and fail). `ecc-universal` is not installed — it
+  imports the v1 SDK and has no v2 build. Repairs strip leftover local-path and
+  `ecc-universal` entries and normalize the dcp pin on every run; `plugin` and
+  `plugins` stay identical for v1/v2 portability.
 - **Ensemble (parallel teams)**: teammates work in git worktrees under
   `~/.local/share/opencode/worktree/` — pre-allowed in the secure profile so
   their file operations don't prompt. The plugin needs a sqlite-capable runtime
@@ -144,7 +152,7 @@ each run additionally stamps a rolling backup into `opencode.json.bak.*`
 bootstrap.sh                 Termux side: proot-distro + Ubuntu + first-run setup
 setup-opencode.sh            Container side: installs + configures everything, idempotent
 templates/security-profile.json   Auditable copy of the default permission set
-tests/run-tests.sh           Automated test battery (128 checks)
+tests/run-tests.sh           Automated test battery (131 checks)
 tests/verify-sandbox.sh      Acceptance tests: sandbox leak, config hygiene, bench
 tests/MANUAL-TESTS.md        Behavioral tests, done by hand in a throwaway project
 docs/SECURITY.md             Threat model, layers, limits

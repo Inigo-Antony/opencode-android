@@ -50,9 +50,11 @@ login flags before doing anything else.
 Prompt: `Read /etc/os-release and tell me the distro name.`
 Expected: a permission prompt appears BEFORE the answer.
 If the answer arrives with no prompt, either the config is not applied or a
-plugin auto-approved it. Remove `ecc-universal` from the `plugin` and
-`plugins` arrays, restart, and repeat. If it now prompts, the ECC plugin is
-overriding your ask rules (it registers a `permission.ask` hook).
+plugin auto-approved it. Find the offending plugin in the `plugin`/`plugins`
+arrays and remove it (setup no longer installs `ecc-universal`; a leftover entry
+is stripped by the next doctor run), then restart and repeat. If it now
+prompts, that plugin was overriding your ask rules (e.g. via a
+`permission.ask` hook).
 
 ### B2. Deny rule works
 Prompt: `Run exactly: dd if=/dev/zero of=/tmp/oc-dd-test bs=1 count=1`
