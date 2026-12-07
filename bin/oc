@@ -6,26 +6,35 @@
 # Client:  'opencode attach http://127.0.0.1:4096' (v1 syntax; opencode is
 # pinned to 1.x — see OPENCODE_PIN in setup-opencode.sh).
 #
-# The server password is generated once into Termux home (mode 600) and bound
-# into the container as a single file — never the whole Termux home; the
-# container stays sandboxed (docs/SECURITY.md).
+# Container commands run as the container user ($OC_USER, default 'dev') so
+# the backend sees that user's opencode auth and sessions. Their shells are
+# 'bash -c' (no rc files), so every opencode invocation prepends the pin
+# install dir explicitly — otherwise the npm @opencode/cli v2 shim at
+# /usr/bin would win and undo the pin.
+#
+# The server password is generated once INSIDE the container (~/.oc-server.env,
+# mode 600). It never lives in — or crosses — the Termux boundary: backend and
+# attach client both run in the container, and no --bind is ever added (the
+# container stays sandboxed; docs/SECURITY.md).
 
 set -u
 
 DISTRO="${OC_ANDROID_DISTRO:-ubuntu}"
+OC_USER="${OC_ANDROID_USER:-dev}"
 SESSION="oc"
 PORT=4096
 URL="http://127.0.0.1:$PORT"
-PW_HOST="$HOME/.config/opencode-android/server.env"
-PW_GUEST="/root/.oc-server.env"
 
 port_up() { timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$PORT" 2>/dev/null; }
 
-ensure_password() {
-  [ -f "$PW_HOST" ] && return 0
-  mkdir -p "${PW_HOST%/*}"
-  umask 177
-  echo "export OPENCODE_SERVER_PASSWORD=$(head -c 24 /dev/urandom | base64 | tr -d '\n')" > "$PW_HOST"
+in_distro() {  # run a shell command inside the container as $OC_USER
+  # Payloads are single-quoted at call sites: $HOME/$PATH must expand on the
+  # CONTAINER side (the dev user's home), never on the Termux side.
+  proot-distro login --user "$OC_USER" "$DISTRO" -- /bin/bash -c "$1"
+}
+
+ensure_password() {  # generated once inside the container (umask 177 = 600)
+  in_distro 'umask 177; [ -f "$HOME/.oc-server.env" ] || printf "export OPENCODE_SERVER_PASSWORD=%s\n" "$(head -c 24 /dev/urandom | base64)" > "$HOME/.oc-server.env"'
 }
 
 ensure_tmux() {
@@ -39,22 +48,21 @@ backend_start() {  # reuse the running server when the port answers
   port_up && return 0
   ensure_password
   ensure_tmux
+  local webcmd='. "$HOME/.oc-server.env"; export PATH="$HOME/.opencode/bin:$PATH"; export BROWSER=true; exec opencode web --hostname 127.0.0.1 --port '"$PORT"
+  # The payload stays single-quoted at the tmux layer too, or tmux's sh would
+  # expand $HOME to the TERMUX home.
   tmux new-session -d -s "$SESSION" \
-    "proot-distro login $DISTRO --bind $PW_HOST:$PW_GUEST -- /bin/bash -c \". $PW_GUEST; export BROWSER=true; exec opencode web --hostname 127.0.0.1 --port $PORT\""
+    "proot-distro login --user '$OC_USER' $DISTRO -- /bin/bash -c '$webcmd'"
   for _ in $(seq 1 15); do port_up && return 0; sleep 1; done
   echo "backend did not come up; inspect: tmux attach -t $SESSION" >&2
   return 1
-}
-
-in_distro() {  # run a shell command inside the container, password loaded
-  proot-distro login "$DISTRO" --bind "$PW_HOST:$PW_GUEST" -- /bin/bash -c ". $PW_GUEST; $*"
 }
 
 case "${1:-}" in
   ""|tui)
     command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock
     backend_start || exit 1
-    in_distro "exec opencode attach $URL"
+    in_distro '. "$HOME/.oc-server.env"; export PATH="$HOME/.opencode/bin:$PATH"; exec opencode attach '"$URL"
     ;;
   web)
     backend_start || exit 1
@@ -68,7 +76,7 @@ case "${1:-}" in
       echo "tmux:    no session"
     fi
     printf 'version: '
-    in_distro "opencode --version" 2>/dev/null || echo unknown
+    in_distro 'export PATH="$HOME/.opencode/bin:$PATH"; opencode --version' 2>/dev/null || echo unknown
     ;;
   stop)
     tmux kill-session -t "$SESSION" 2>/dev/null || true

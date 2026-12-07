@@ -478,9 +478,15 @@ grepchk "r1/pin-default-override" 'OPENCODE_VERSION="\${OPENCODE_VERSION:-\$OPEN
 chk "r1/pin-resolves-default" "1.19.6" "$(eval "$(grep -E '^OPENCODE_(PIN|VERSION)=' "$REPO_DIR/setup-opencode.sh")"; echo "$OPENCODE_VERSION")"
 chk "r1/pin-overridable" "latest" "$(export OPENCODE_VERSION=latest; eval "$(grep -E '^OPENCODE_(PIN|VERSION)=' "$REPO_DIR/setup-opencode.sh")"; echo "$OPENCODE_VERSION")"
 
-# 36. rework R2: launcher parses and carries the server-password wiring
+# 36. rework R2: launcher parses and carries the server-password wiring,
+# runs as the container user (so auth/sessions and the pin resolve), and
+# never re-introduces a Termux bind or Termux-side password file
 chk "r2/oc-syntax" "0" "$(bash -n "$REPO_DIR/bin/oc" >/dev/null 2>&1; echo $?)"
 grepchk "r2/oc-server-password" 'OPENCODE_SERVER_PASSWORD' "$REPO_DIR/bin/oc"
+grepchk "r2/oc-user-flag" 'proot-distro login --user' "$REPO_DIR/bin/oc"
+grepchk "r2/oc-pin-path" '\.opencode/bin:\$PATH' "$REPO_DIR/bin/oc"
+nogrepchk "r2/oc-no-termux-bind" 'login .*--bind' "$REPO_DIR/bin/oc"
+nogrepchk "r2/oc-no-termux-password-file" 'opencode-android/server\.env' "$REPO_DIR/bin/oc"
 
 # 37. rework R6: backup guard — version change aborts without a fresh backup,
 # proceeds with a fresh one or with FORCE=1. Stubs keep this network-free and
