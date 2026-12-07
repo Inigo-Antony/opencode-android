@@ -10,7 +10,7 @@
 <p align="center">
   <img alt="Platform: Termux + proot-distro" src="https://img.shields.io/badge/Termux-proot--distro-3DDC84?logo=android&logoColor=white">
   <img alt="Stack: Bash" src="https://img.shields.io/badge/stack-Bash-4EAA25?logo=gnubash&logoColor=white">
-  <img alt="Tests: 148 checks" src="https://img.shields.io/badge/tests-148%20checks-brightgreen">
+  <img alt="Tests: 150 checks" src="https://img.shields.io/badge/tests-150%20checks-brightgreen">
   <img alt="Install: one-liner" src="https://img.shields.io/badge/install-one--liner-blue">
 </p>
 
@@ -49,8 +49,12 @@ instructions, anti-hang shell rules, secure-by-default config, and a
 
    The backend (`opencode web` on 127.0.0.1:4096) runs detached in a tmux
    session inside the container, so a crashed TUI never loses an agent run.
-   Per-project config stays as before: `cd` into a project inside proot and
-   run `bash /root/opencode-android/setup-opencode.sh` when you want its
+   `oc` runs container commands as `root` by default; if your container uses
+   a different account, set `OC_ANDROID_USER=<name>` (or put it in
+   `~/.config/opencode-android/oc.env` in Termux — a device-local file kept
+   outside this repo). Per-project config stays as before: `cd` into a
+   project inside proot and run
+   `bash /root/opencode-android/setup-opencode.sh` when you want its
    per-project setup (needs a git repo).
 
 4. Model (one-time inside opencode):
@@ -158,7 +162,7 @@ each run additionally stamps a rolling backup into `opencode.json.bak.*`
 bootstrap.sh                 Termux side: proot-distro + Ubuntu + first-run setup
 setup-opencode.sh            Container side: installs + configures everything, idempotent
 templates/security-profile.json   Auditable copy of the default permission set
-tests/run-tests.sh           Automated test battery (148 checks)
+tests/run-tests.sh           Automated test battery (150 checks)
 tests/verify-sandbox.sh      Acceptance tests: sandbox leak, config hygiene, bench
 tests/MANUAL-TESTS.md        Behavioral tests, done by hand in a throwaway project
 docs/SECURITY.md             Threat model, layers, limits

@@ -6,11 +6,16 @@
 # Client:  'opencode attach http://127.0.0.1:4096' (v1 syntax; opencode is
 # pinned to 1.x — see OPENCODE_PIN in setup-opencode.sh).
 #
-# Container commands run as the container user ($OC_USER, default 'dev') so
-# the backend sees that user's opencode auth and sessions. Their shells are
-# 'bash -c' (no rc files), so every opencode invocation prepends the pin
-# install dir explicitly — otherwise the npm @opencode/cli v2 shim at
-# /usr/bin would win and undo the pin.
+# Container commands run as the container user ($OC_USER, default 'root' —
+# what the canonical bootstrap flow produces) so the backend sees that user's
+# opencode auth and sessions. Their shells are 'bash -c' (no rc files), so
+# every opencode invocation prepends the pin install dir explicitly —
+# otherwise the npm @opencode/cli v2 shim at /usr/bin would win and undo the
+# pin.
+#
+# Device-local overrides (container user, distro, …) live in a Termux-side
+# file OUTSIDE this repo, so no machine-specific config is ever committed:
+#   ~/.config/opencode-android/oc.env     e.g.  export OC_ANDROID_USER=dev
 #
 # The server password is generated once INSIDE the container (~/.oc-server.env,
 # mode 600). It never lives in — or crosses — the Termux boundary: backend and
@@ -19,8 +24,11 @@
 
 set -u
 
+OC_ENV="$HOME/.config/opencode-android/oc.env"
+[ -f "$OC_ENV" ] && . "$OC_ENV"
+
 DISTRO="${OC_ANDROID_DISTRO:-ubuntu}"
-OC_USER="${OC_ANDROID_USER:-dev}"
+OC_USER="${OC_ANDROID_USER:-root}"
 SESSION="oc"
 PORT=4096
 URL="http://127.0.0.1:$PORT"

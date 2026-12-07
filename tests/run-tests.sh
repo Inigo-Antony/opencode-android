@@ -484,6 +484,8 @@ chk "r1/pin-overridable" "latest" "$(export OPENCODE_VERSION=latest; eval "$(gre
 chk "r2/oc-syntax" "0" "$(bash -n "$REPO_DIR/bin/oc" >/dev/null 2>&1; echo $?)"
 grepchk "r2/oc-server-password" 'OPENCODE_SERVER_PASSWORD' "$REPO_DIR/bin/oc"
 grepchk "r2/oc-user-flag" 'proot-distro login --user' "$REPO_DIR/bin/oc"
+grepchk "r2/oc-user-generic" 'OC_ANDROID_USER:-root' "$REPO_DIR/bin/oc"
+grepchk "r2/oc-env-file" 'opencode-android/oc\.env' "$REPO_DIR/bin/oc"
 grepchk "r2/oc-pin-path" '\.opencode/bin:\$PATH' "$REPO_DIR/bin/oc"
 nogrepchk "r2/oc-no-termux-bind" 'login .*--bind' "$REPO_DIR/bin/oc"
 nogrepchk "r2/oc-no-termux-password-file" 'opencode-android/server\.env' "$REPO_DIR/bin/oc"
