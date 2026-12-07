@@ -22,6 +22,13 @@ REPO_URL="${OC_ANDROID_REPO:-https://github.com/Inigo-Antony/opencode-android}"
 # Empty = clone the remote's default branch (works for main, master, ...).
 BRANCH="${OC_ANDROID_BRANCH:-}"
 
+# The directory this script lives in. Empty when piped via curl|bash:
+# BASH_SOURCE is empty, and "dirname ." would wrongly resolve to the cwd.
+SCRIPT_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || SCRIPT_DIR=""
+fi
+
 log()  { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[fail]\033[0m %s\n' "$*" >&2; }
 
@@ -43,15 +50,24 @@ command -v proot-distro >/dev/null 2>&1 || {
 # via curl|bash there is no local bin/oc, so fetch it from the repo instead.
 log "Installing oc launcher"
 mkdir -p "$PREFIX/bin"
+oc_tmp="$PREFIX/bin/.oc.new.$$"
 if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/bin/oc" ]; then
-  cp "$SCRIPT_DIR/bin/oc" "$PREFIX/bin/oc"
-elif [ -n "$BRANCH" ]; then
-  curl -fsSL "$REPO_URL/raw/$BRANCH/bin/oc" -o "$PREFIX/bin/oc" \
-    || { fail "could not fetch bin/oc from $REPO_URL"; exit 1; }
+  cp "$SCRIPT_DIR/bin/oc" "$oc_tmp" \
+    || { rm -f "$oc_tmp"; fail "could not copy bin/oc"; exit 1; }
 else
-  curl -fsSL "$REPO_URL/raw/HEAD/bin/oc" -o "$PREFIX/bin/oc" \
-    || { fail "could not fetch bin/oc from $REPO_URL"; exit 1; }
+  # Fetch to a temp file first: a partial transfer must never leave a truncated
+  # executable at the install path. OC_SHA256 is an optional integrity pin;
+  # without it, at least reject anything that is not valid shell.
+  ref="${BRANCH:-HEAD}"
+  curl -fsSL --retry 3 "$REPO_URL/raw/$ref/bin/oc" -o "$oc_tmp" \
+    || { rm -f "$oc_tmp"; fail "could not fetch bin/oc from $REPO_URL"; exit 1; }
+  if [ -n "${OC_SHA256:-}" ]; then
+    printf '%s  %s\n' "$OC_SHA256" "$oc_tmp" | sha256sum -c - >/dev/null 2>&1 \
+      || { rm -f "$oc_tmp"; fail "bin/oc checksum mismatch (OC_SHA256)"; exit 1; }
+  fi
 fi
+bash -n "$oc_tmp" || { rm -f "$oc_tmp"; fail "downloaded bin/oc is not valid shell"; exit 1; }
+mv -f "$oc_tmp" "$PREFIX/bin/oc"
 chmod 755 "$PREFIX/bin/oc"
 
 # ---------- distro ----------
@@ -84,13 +100,7 @@ done
 
 # Move the repo files into the container if they are next to this script
 # and the rootfs is locatable, otherwise clone inside the container
-# (needs the repo public — see README). Piped via curl|bash there is no
-# script file: BASH_SOURCE is empty, and "dirname ." would wrongly resolve
-# to the cwd — leave SCRIPT_DIR empty so the clone path is taken.
-SCRIPT_DIR=""
-if [ -n "${BASH_SOURCE[0]:-}" ]; then
-  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || SCRIPT_DIR=""
-fi
+# (needs the repo public — see README).
 if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/setup-opencode.sh" ]; then
   if [ -n "$ROOTFS" ]; then
     log "Copying opencode-android files into the container"

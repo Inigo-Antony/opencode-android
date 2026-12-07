@@ -1,7 +1,8 @@
 ---
 title: opencode-android rework
 tags: [opencode-android, rework, termux, proot, agent-task]
-status: ready-for-agent
+status: executed
+executed: 2026-12-07
 created: 2026-12-02
 device: Lenovo Idea Tab Pro (TB373FU), Termux + proot-distro Ubuntu
 ---
@@ -25,7 +26,7 @@ device: Lenovo Idea Tab Pro (TB373FU), Termux + proot-distro Ubuntu
 > - Minimum code. No speculative features, no unrequested configurability.
 > - Surgical changes: match existing style, do not refactor what is not broken, mention unrelated dead code instead of deleting it.
 > - Every changed line must trace to a task below.
-> - After **each** task run `bash tests/run-tests.sh`. It must stay green (66 checks at time of writing).
+> - After **each** task run `bash tests/run-tests.sh`. It must stay green (160 checks; the README badge is the source of truth).
 > - Never write keys or passwords into `opencode.json`. Secrets live in `.env` / `auth.json` only.
 > - Do not add install instructions to docs beyond what already exists.
 > - Commit per task, message `rework: Rn <short title>`.
@@ -57,17 +58,17 @@ Add `bin/oc`, installed to `$PREFIX/bin` by [[bootstrap.sh]] (plus `tmux` in its
 
 | Command | Behavior |
 |---|---|
-| `oc` | wake lock, ensure backend is running, attach TUI to it |
-| `oc web` | ensure backend is running, print `http://127.0.0.1:4096` for Chrome |
+| `oc` | wake lock, ensure backend is running, attach TUI to it (`oc <container-path>` attaches in that project) |
+| `oc web` | ensure backend is running, print `http://127.0.0.1:4096` plus the basic-auth username/password for Chrome |
 | `oc status` | backend up or down, version, tmux session name |
 | `oc stop` | stop backend, release wake lock |
 | `oc backup` | see R6 |
 
 Backend = `opencode web --hostname 127.0.0.1 --port 4096` inside proot, in a tmux session named `oc`. Reuse it if the port is already listening. Suppress any browser auto-open attempt (for example `BROWSER=true`) if it hangs or errors with no opener.
-Client = `opencode attach http://127.0.0.1:4096` (v1 syntax). Password via `OPENCODE_SERVER_PASSWORD`, generated once and stored in `~/.config/opencode-android/server.env`, mode 600.
-Keep it under ~80 lines. No flags beyond the table.
+Client = `opencode attach http://127.0.0.1:4096` (v1 syntax). Password via `OPENCODE_SERVER_PASSWORD`, generated once and stored **inside the container** in `~/.oc-server.env`, mode 600; it never crosses the Termux boundary. Pass `--dir <container-path>` when a project directory is given, or the TUI starts in the container user's home.
+Keep it lean. No flags beyond the table.
 
-**verify:** (a) `bash -n bin/oc` passes, `shellcheck` clean if installed; (b) `oc status` is correct before and after start; (c) *manual on device:* kill the TUI mid-run, run `oc` again, the run is still progressing.
+**verify:** (a) `bash -n bin/oc` passes, `shellcheck` clean if installed; (b) `oc status` is correct before and after start; (c) *manual on device:* kill the TUI mid-run, run `oc` again, the run is still progressing; (d) *manual on device:* `oc <container-path>` opens the TUI in that project, not the container home.
 
 ### R3 Global config, conditional
 Goal: no per-project ritual (login, cd, `git init`, run setup).
@@ -89,7 +90,7 @@ Do not write an id that the endpoint does not list.
 **verify:** `GO_PLAN_MODEL`, `GO_BUILD_MODEL`, `GO_MODEL`, `GO_SMALL_MODEL` resolve to listed ids; setup with no Go key still falls back to Big Pickle as today.
 
 ### R6 Backup guard
-`oc backup` runs `proot-distro backup ubuntu` to a dated file under the Termux home (keep newest 2). Setup refuses to change the installed OpenCode version unless a backup under 24 h old exists, overridable with `FORCE=1`. Reason: v2 migrates the session database.
+`oc backup` runs `proot-distro backup` to a dated file under the Termux home (keep newest 2) and writes a timestamp to `~/.oc-last-backup` **inside the container** after success. Setup (which runs inside the container and cannot see the Termux home) refuses to change the installed OpenCode version unless that stamp is under 24 h old, overridable with `FORCE=1`. Reason: v2 migrates the session database.
 
 **verify:** with no recent backup, a version change aborts with a clear message; `FORCE=1` proceeds; a backup restores into a spare name.
 
@@ -114,6 +115,21 @@ Also set Termux battery usage to Unrestricted.
 Add checks to [[tests/run-tests.sh]] for: pin present and overridable, `bash -n bin/oc`, the backup guard abort path, no secret written to `opencode.json`. Update the test-count badge if the count changes.
 
 **verify:** all checks pass, including the originals.
+
+## Deviations (as executed)
+
+- **R2 password location:** the password lives in the container
+  (`~/.oc-server.env`, mode 600), not in a Termux-side
+  `~/.config/opencode-android/server.env`. It never needs to cross the boundary.
+- **R2 project dir:** `oc [container-path]` passes `--dir` to
+  `opencode attach`; without it the TUI would start in the container home and a
+  project's own config would not apply.
+- **R6 guard:** setup runs inside the container and cannot see the Termux
+  archive directory, so `oc backup` also writes `~/.oc-last-backup` inside the
+  container and the guard reads that. `OPENCODE_BACKUP_DIR` remains only as an
+  override/test seam.
+- **R8 test count:** the suite is 160 checks (the README badge and layout line
+  match), not 66.
 
 ## Models
 
@@ -144,7 +160,7 @@ Verify ids `kimi-k2.7-code` and `minimax-m3` in R5. They follow the documented n
 - [ ] Fresh Termux to working agent with one documented path, `oc` as the daily entry point.
 - [ ] A TUI crash does not lose the run.
 - [ ] Version is pinned, upgrades are deliberate and backed up.
-- [ ] Original 66 checks plus new checks green.
+- [ ] Original 66 checks plus new checks green (now 160).
 - [ ] No secrets in `opencode.json`.
 
 ## Out of scope

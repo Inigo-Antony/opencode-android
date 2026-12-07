@@ -10,7 +10,7 @@
 <p align="center">
   <img alt="Platform: Termux + proot-distro" src="https://img.shields.io/badge/Termux-proot--distro-3DDC84?logo=android&logoColor=white">
   <img alt="Stack: Bash" src="https://img.shields.io/badge/stack-Bash-4EAA25?logo=gnubash&logoColor=white">
-  <img alt="Tests: 150 checks" src="https://img.shields.io/badge/tests-150%20checks-brightgreen">
+  <img alt="Tests: 160 checks" src="https://img.shields.io/badge/tests-160%20checks-brightgreen">
   <img alt="Install: one-liner" src="https://img.shields.io/badge/install-one--liner-blue">
 </p>
 
@@ -42,7 +42,8 @@ instructions, anti-hang shell rules, secure-by-default config, and a
 
    ```bash
    oc                # wake lock + start backend if needed + attach the TUI
-   oc web            # backend up + print http://127.0.0.1:4096 for Chrome
+   oc /root/code/app # same, attached in a project dir (container path)
+   oc web            # backend up + print URL and basic-auth credentials
    oc status         # backend / tmux session / opencode version
    oc stop           # stop the backend, release the wake lock
    ```
@@ -52,10 +53,12 @@ instructions, anti-hang shell rules, secure-by-default config, and a
    `oc` runs container commands as `root` by default; if your container uses
    a different account, set `OC_ANDROID_USER=<name>` (or put it in
    `~/.config/opencode-android/oc.env` in Termux — a device-local file kept
-   outside this repo). Per-project config stays as before: `cd` into a
-   project inside proot and run
-   `bash /root/opencode-android/setup-opencode.sh` when you want its
-   per-project setup (needs a git repo).
+   outside this repo). Pass a **container path** to `oc` to open the TUI in a
+   project (`oc /root/code/app`), so that project's `opencode.json`,
+   instructions and permissions apply; without it the TUI opens in the
+   container user's home. Per-project setup stays as before: run
+   `bash /root/opencode-android/setup-opencode.sh` from inside that project
+   (needs a git repo).
 
 4. Model (one-time inside opencode):
    - OpenCode Go: `/connect` → OpenCode Go → paste key from
@@ -162,7 +165,7 @@ each run additionally stamps a rolling backup into `opencode.json.bak.*`
 bootstrap.sh                 Termux side: proot-distro + Ubuntu + first-run setup
 setup-opencode.sh            Container side: installs + configures everything, idempotent
 templates/security-profile.json   Auditable copy of the default permission set
-tests/run-tests.sh           Automated test battery (150 checks)
+tests/run-tests.sh           Automated test battery (160 checks)
 tests/verify-sandbox.sh      Acceptance tests: sandbox leak, config hygiene, bench
 tests/MANUAL-TESTS.md        Behavioral tests, done by hand in a throwaway project
 docs/SECURITY.md             Threat model, layers, limits

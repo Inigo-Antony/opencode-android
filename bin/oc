@@ -13,7 +13,7 @@
 # otherwise the npm @opencode/cli v2 shim at /usr/bin would win and undo the
 # pin.
 #
-# Device-local overrides (container user, distro, …) live in a Termux-side
+# Device-local overrides (container user, distro, port, …) live in a Termux-side
 # file OUTSIDE this repo, so no machine-specific config is ever committed:
 #   ~/.config/opencode-android/oc.env     e.g.  export OC_ANDROID_USER=dev
 #
@@ -29,9 +29,22 @@ OC_ENV="$HOME/.config/opencode-android/oc.env"
 
 DISTRO="${OC_ANDROID_DISTRO:-ubuntu}"
 OC_USER="${OC_ANDROID_USER:-root}"
-SESSION="oc"
-PORT=4096
+SESSION="${OC_ANDROID_SESSION:-oc}"
+PORT="${OC_ANDROID_PORT:-4096}"
 URL="http://127.0.0.1:$PORT"
+
+# These values are interpolated into a tmux `sh -c` command string. Validate
+# them so a stray quote in the device-local env file cannot break the command
+# or inject a second one.
+case "$OC_USER$DISTRO$SESSION" in
+  *[!A-Za-z0-9._-]*)
+    echo "oc: invalid OC_ANDROID_USER/OC_ANDROID_DISTRO/OC_ANDROID_SESSION" >&2
+    exit 2
+    ;;
+esac
+case "$PORT" in
+  ''|*[!0-9]*) echo "oc: invalid OC_ANDROID_PORT" >&2; exit 2 ;;
+esac
 
 port_up() { timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$PORT" 2>/dev/null; }
 
@@ -60,21 +73,37 @@ backend_start() {  # reuse the running server when the port answers
   # The payload stays single-quoted at the tmux layer too, or tmux's sh would
   # expand $HOME to the TERMUX home.
   tmux new-session -d -s "$SESSION" \
-    "proot-distro login --user '$OC_USER' $DISTRO -- /bin/bash -c '$webcmd'"
+    "proot-distro login --user '$OC_USER' '$DISTRO' -- /bin/bash -c '$webcmd'"
   for _ in $(seq 1 15); do port_up && return 0; sleep 1; done
   echo "backend did not come up; inspect: tmux attach -t $SESSION" >&2
   return 1
 }
 
+attach_tui() {  # optional container-side project directory
+  local project="${1:-}" dirflag=""
+  # Quote for the CONTAINER shell; the path is a container path, not a Termux one.
+  [ -n "$project" ] && dirflag="--dir $(printf '%q' "$project")"
+  ensure_password
+  # ensure_password just created it, but stay tolerant if the container lost it:
+  # attach without credentials only means Chrome-style basic auth is unavailable.
+  in_distro '[ -f "$HOME/.oc-server.env" ] && . "$HOME/.oc-server.env"; export PATH="$HOME/.opencode/bin:$PATH"; exec opencode attach '"$URL"' '"$dirflag"
+}
+
+start_tui() {  # optional container-side project directory
+  command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock
+  backend_start || exit 1
+  attach_tui "${1:-}"
+}
+
 case "${1:-}" in
   ""|tui)
-    command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock
-    backend_start || exit 1
-    in_distro '. "$HOME/.oc-server.env"; export PATH="$HOME/.opencode/bin:$PATH"; exec opencode attach '"$URL"
+    start_tui "${2:-}"
     ;;
   web)
     backend_start || exit 1
     echo "$URL"
+    ensure_password
+    in_distro '. "$HOME/.oc-server.env" && printf "user: opencode\npassword: %s\n" "$OPENCODE_SERVER_PASSWORD"'
     ;;
   status)
     if port_up; then echo "backend: up   ($URL)"; else echo "backend: down"; fi
@@ -88,6 +117,13 @@ case "${1:-}" in
     ;;
   stop)
     tmux kill-session -t "$SESSION" 2>/dev/null || true
+    # The tmux session may have been gone already, or the port may be served by
+    # something else; give the backend a moment, then tell the truth.
+    for _ in $(seq 1 5); do port_up || break; sleep 1; done
+    if port_up; then
+      echo "backend still listening on 127.0.0.1:$PORT (not the '$SESSION' tmux session?)" >&2
+      exit 1
+    fi
     echo "backend stopped"
     command -v termux-wake-unlock >/dev/null 2>&1 && termux-wake-unlock
     ;;
@@ -101,14 +137,25 @@ case "${1:-}" in
       # keep newest 2 (rework R6)
       ls -1t "$HOME"/opencode-android-backup-*.tar.gz 2>/dev/null | tail -n +3 \
         | while IFS= read -r old; do rm -f "$old"; done
+      # R6: setup runs INSIDE the container and cannot see the Termux home, so
+      # record a container-visible timestamp for its version-change guard.
+      in_distro 'date +%s > "$HOME/.oc-last-backup"' \
+        || echo "note: backup archive is fine, but could not write $HOME/.oc-last-backup for the setup guard" >&2
       echo "backup done: $out"
     else
       echo "proot-distro backup failed; run 'proot-distro backup --help' in Termux and check the --output flag" >&2
       exit 1
     fi
     ;;
-  *)
-    echo "usage: oc [tui|web|status|stop|backup]" >&2
+  -h|--help)
+    echo "usage: oc [<project-dir>|tui [project-dir]|web|status|stop|backup]"
+    exit 0
+    ;;
+  -*)
+    echo "usage: oc [<project-dir>|tui [project-dir]|web|status|stop|backup]" >&2
     exit 1
+    ;;
+  *)  # bare argument: a container-side project directory
+    start_tui "$1"
     ;;
 esac

@@ -487,6 +487,9 @@ grepchk "r2/oc-user-flag" 'proot-distro login --user' "$REPO_DIR/bin/oc"
 grepchk "r2/oc-user-generic" 'OC_ANDROID_USER:-root' "$REPO_DIR/bin/oc"
 grepchk "r2/oc-env-file" 'opencode-android/oc\.env' "$REPO_DIR/bin/oc"
 grepchk "r2/oc-pin-path" '\.opencode/bin:\$PATH' "$REPO_DIR/bin/oc"
+grepchk "r2/oc-project-dir" '\-\-dir' "$REPO_DIR/bin/oc"
+grepchk "r2/oc-web-credential" 'user: opencode' "$REPO_DIR/bin/oc"
+grepchk "r2/oc-validates-names" 'invalid OC_ANDROID_USER' "$REPO_DIR/bin/oc"
 nogrepchk "r2/oc-no-termux-bind" 'login .*--bind' "$REPO_DIR/bin/oc"
 nogrepchk "r2/oc-no-termux-password-file" 'opencode-android/server\.env' "$REPO_DIR/bin/oc"
 
@@ -501,16 +504,39 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/r6bin/curl"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/r6bin/npm"
 chmod +x "$WORK/r6bin"/*
 R6_PRELUDE='log(){ printf "[log] %s\n" "$*"; }; fail(){ printf "[fail] %s\n" "$*" >&2; }; need(){ command -v "$1" >/dev/null 2>&1; }'
-mkdir -p "$WORK/r6-empty"
-OUT="$(OPENCODE_BACKUP_DIR="$WORK/r6-empty" PATH="$WORK/r6bin:$PATH" bash -c "$R6_PRELUDE; source \"\$1\"; install_opencode" _ "$WORK/r6lib.sh" 2>&1)"
+mkdir -p "$WORK/r6-empty" "$WORK/r6-home-empty"
+OUT="$(HOME="$WORK/r6-home-empty" OPENCODE_BACKUP_DIR="$WORK/r6-empty" PATH="$WORK/r6bin:$PATH" bash -c "$R6_PRELUDE; source \"\$1\"; install_opencode" _ "$WORK/r6lib.sh" 2>&1)"
 chk "r6/guard-aborts" "1" "$?"
 chk "r6/guard-message" "yes" "$(echo "$OUT" | grep -q 'Refusing to change the installed opencode version' && echo yes || echo no)"
 mkdir -p "$WORK/r6-backup"
 touch "$WORK/r6-backup/opencode-android-backup-20261202-000000.tar.gz"
-OUT="$(OPENCODE_BACKUP_DIR="$WORK/r6-backup" PATH="$WORK/r6bin:$PATH" bash -c "$R6_PRELUDE; source \"\$1\"; install_opencode" _ "$WORK/r6lib.sh" 2>&1)"
+OUT="$(HOME="$WORK/r6-home-empty" OPENCODE_BACKUP_DIR="$WORK/r6-backup" PATH="$WORK/r6bin:$PATH" bash -c "$R6_PRELUDE; source \"\$1\"; install_opencode" _ "$WORK/r6lib.sh" 2>&1)"
 chk "r6/backup-proceeds" "yes" "$(echo "$OUT" | grep -q 'Installing opencode' && echo yes || echo no)"
-OUT="$(OPENCODE_BACKUP_DIR="$WORK/r6-empty" FORCE=1 PATH="$WORK/r6bin:$PATH" bash -c "$R6_PRELUDE; source \"\$1\"; install_opencode" _ "$WORK/r6lib.sh" 2>&1)"
+OUT="$(HOME="$WORK/r6-home-empty" OPENCODE_BACKUP_DIR="$WORK/r6-empty" FORCE=1 PATH="$WORK/r6bin:$PATH" bash -c "$R6_PRELUDE; source \"\$1\"; install_opencode" _ "$WORK/r6lib.sh" 2>&1)"
 chk "r6/force-proceeds" "yes" "$(echo "$OUT" | grep -q 'Installing opencode' && echo yes || echo no)"
+# Production default (no OPENCODE_BACKUP_DIR): the guard must read the
+# container-visible stamp that `oc backup` writes. A container-side `find` of
+# the Termux home can never succeed, so this is the path that actually runs.
+mkdir -p "$WORK/r6-home-fresh"
+OUT="$(HOME="$WORK/r6-home-empty" PATH="$WORK/r6bin:$PATH" bash -c "$R6_PRELUDE; source \"\$1\"; install_opencode" _ "$WORK/r6lib.sh" 2>&1)"
+chk "r6/default-stamp-aborts" "yes" "$(echo "$OUT" | grep -q 'Refusing to change the installed opencode version' && echo yes || echo no)"
+date +%s > "$WORK/r6-home-fresh/.oc-last-backup"
+OUT="$(HOME="$WORK/r6-home-fresh" PATH="$WORK/r6bin:$PATH" bash -c "$R6_PRELUDE; source \"\$1\"; install_opencode" _ "$WORK/r6lib.sh" 2>&1)"
+chk "r6/default-stamp-proceeds" "yes" "$(echo "$OUT" | grep -q 'Installing opencode' && echo yes || echo no)"
+# A stale stamp must abort again.
+printf '0\n' > "$WORK/r6-home-empty/.oc-last-backup"
+OUT="$(HOME="$WORK/r6-home-empty" PATH="$WORK/r6bin:$PATH" bash -c "$R6_PRELUDE; source \"\$1\"; install_opencode" _ "$WORK/r6lib.sh" 2>&1)"
+chk "r6/stale-stamp-aborts" "yes" "$(echo "$OUT" | grep -q 'Refusing to change' && echo yes || echo no)"
+grepchk "r6/oc-writes-stamp" 'oc-last-backup' "$REPO_DIR/bin/oc"
+
+# 37b. bootstrap: SCRIPT_DIR must be defined before the oc installer uses it
+# (set -u aborts on an unbound var), and the launcher must be staged + syntax-
+# checked before it replaces the install path.
+OC_LINE=$(grep -n 'Installing oc launcher' "$REPO_DIR/bootstrap.sh" | cut -d: -f1)
+SD_LINE=$(grep -n '^SCRIPT_DIR=""' "$REPO_DIR/bootstrap.sh" | head -1 | cut -d: -f1)
+chk "bootstrap/script-dir-before-oc" "yes" "$([ -n "$OC_LINE" ] && [ -n "$SD_LINE" ] && [ "$SD_LINE" -lt "$OC_LINE" ] && echo yes || echo no)"
+grepchk "bootstrap/oc-staged" 'oc_tmp' "$REPO_DIR/bootstrap.sh"
+grepchk "bootstrap/oc-syntax-checked" 'bash -n "\$oc_tmp"' "$REPO_DIR/bootstrap.sh"
 
 # 38. rework R8: no secrets reach opencode.json or the generators
 nogrepchk "r8/no-server-password-in-json" 'OPENCODE_SERVER_PASSWORD' opencode.json

@@ -488,7 +488,7 @@ backup_config() {
 # binary lands in ~/.opencode/bin, first in PATH, shadowing any other
 # opencode on the box (e.g. an npm @opencode/cli shim in /usr/bin).
 install_opencode() {
-  local v
+  local v stamp fresh=0 ts bdir
   v="$(opencode --version 2>/dev/null | awk 'NR==1{print $NF}' | sed 's/^v//' || true)"
   if [ "$v" = "$OPENCODE_VERSION" ]; then
     log "opencode already installed: $v (pin \$OPENCODE_PIN/$OPENCODE_VERSION)"
@@ -496,12 +496,29 @@ install_opencode() {
   fi
   # rework R6: switching versions is a migration event (OpenCode 2 migrates
   # the session database), so refuse a version change without a fresh
-  # (<24 h) container backup. `oc backup` on the Termux side produces
-  # opencode-android-backup-*.tar.gz and keeps the newest 2. FORCE=1 overrides.
-  local bdir="${OPENCODE_BACKUP_DIR:-/data/data/com.termux/files/home}"
-  if [ -n "$v" ] && [ "${FORCE:-0}" != "1" ] \
-     && ! find "$bdir" -maxdepth 1 \
-          -name 'opencode-android-backup-*.tar.gz' -mmin -1440 2>/dev/null | grep -q .
+  # (<24 h) container backup. `oc backup` runs on the Termux side but cannot be
+  # seen from inside the container (no Termux-home bind), so it writes this
+  # stamp inside the container after a successful archive. FORCE=1 overrides.
+  stamp="${OPENCODE_BACKUP_STAMP:-$HOME/.oc-last-backup}"
+  if [ -f "$stamp" ]; then
+    ts="$(cat "$stamp" 2>/dev/null || true)"
+    case "$ts" in ''|*[!0-9]*) ts=0 ;; esac
+    [ $(( $(date +%s) - ts )) -le 86400 ] && fresh=1
+  fi
+  # Test seam / advanced override: a directory of Termux-side archives. Off by
+  # default because a container-side `find` cannot normally read the Termux home.
+  bdir="${OPENCODE_BACKUP_DIR:-}"
+  if [ "$fresh" = 0 ] && [ -n "$bdir" ] && [ -d "$bdir" ] \
+     && [ -n "$(find "$bdir" -maxdepth 1 \
+          -name 'opencode-android-backup-*.tar.gz' -mmin -1440 -print -quit 2>/dev/null)" ]
+  then
+    fresh=1
+  fi
+  # `latest` is resolved by the installer at run time and may legitimately be
+  # newer than the installed version; there is no known migration target to
+  # protect (and re-checking it would re-download on every run).
+  if [ -n "$v" ] && [ "$OPENCODE_VERSION" != "latest" ] \
+     && [ "${FORCE:-0}" != "1" ] && [ "$fresh" != 1 ]
   then
     fail "Refusing to change the installed opencode version (${v} -> ${OPENCODE_VERSION}) without a fresh (<24 h) container backup."
     echo "  - reason: OpenCode 2 migrates the session database; a failed switch can cost your sessions" >&2
@@ -511,13 +528,29 @@ install_opencode() {
   fi
   log "Installing opencode ($OPENCODE_VERSION; found: ${v:-none})"
   if [ "$OPENCODE_VERSION" = "latest" ]; then
-    curl -fsSL https://opencode.ai/install | bash || npm install -g opencode-ai || return 1
+    # The official installer refuses 2.x; keep the npm fallback on 1.x too, or
+    # it would silently undo the pin the whole rework depends on.
+    curl -fsSL https://opencode.ai/install | bash || npm install -g 'opencode-ai@^1' || return 1
   else
     curl -fsSL https://opencode.ai/install | bash -s -- --version "$OPENCODE_VERSION" \
       || npm install -g "opencode-ai@${OPENCODE_VERSION}" || return 1
   fi
+  # The installer only edits rc files; make the pin visible in THIS process too
+  # so the version check below cannot resolve an old npm shim.
+  export PATH="$HOME/.opencode/bin:$PATH"
   hash -r
   need opencode || { fail "opencode not on PATH. Add: export PATH=\"\$HOME/.opencode/bin:\$PATH\""; return 1; }
+  v="$(opencode --version 2>/dev/null | awk 'NR==1{print $NF}' | sed 's/^v//' || true)"
+  if [ "$OPENCODE_VERSION" = "latest" ]; then
+    case "$v" in
+      1.*) ;;
+      *) fail "installed opencode ${v:-unknown}, but this project requires 1.x"; return 1 ;;
+    esac
+  elif [ "$v" != "$OPENCODE_VERSION" ]; then
+    fail "installed opencode ${v:-unknown}, expected $OPENCODE_VERSION (a fallback may have resolved a different version)"
+    return 1
+  fi
+  log "opencode installed: $v"
 }
 
 # ---------- 2 + model selection ----------
