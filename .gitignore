@@ -7,3 +7,5 @@ opencode.json.bak.*
 graphify-out/
 .planning/graphs/
 opencode.json.orig
+REWORK.md
+opencode-android-audit.md
