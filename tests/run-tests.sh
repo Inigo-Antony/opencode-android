@@ -76,9 +76,10 @@ cfg security secure >/dev/null
 
 # 8. mcp: header injection with env set
 PARALLEL_KEY=pk-secret cfg mcp parallel-search "https://search.parallel.ai/mcp" --bearer-env PARALLEL_KEY >/dev/null
-chk "mcp-parallel/bearer" "Bearer pk-secret" "$(node -pe 'JSON.parse(require("fs").readFileSync("opencode.json","utf8")).mcp["parallel-search"].headers.Authorization')"
+chk "mcp-parallel/bearer" "Bearer {env:PARALLEL_KEY}" "$(node -pe 'JSON.parse(require("fs").readFileSync("opencode.json","utf8")).mcp["parallel-search"].headers.Authorization')"
 CTX_KEY=ctx-key cfg mcp context7 "https://mcp.context7.com/mcp" --header x-api-key CTX_KEY >/dev/null
-chk "mcp-context7/header" "ctx-key" "$(node -pe 'JSON.parse(require("fs").readFileSync("opencode.json","utf8")).mcp.context7.headers["x-api-key"]')"
+chk "mcp-context7/header" "{env:CTX_KEY}" "$(node -pe 'JSON.parse(require("fs").readFileSync("opencode.json","utf8")).mcp.context7.headers["x-api-key"]')"
+chk "mcp/header-no-literal-secret" "0" "$(grep -c 'pk-secret' opencode.json || true)"
 chk "mcp-context7/url" "https://mcp.context7.com/mcp" "$(node -pe 'JSON.parse(require("fs").readFileSync("opencode.json","utf8")).mcp.context7.url')"
 cfg mcp-rm context7 >/dev/null   # test 9 re-adds it fresh (no headers)
 
@@ -224,11 +225,20 @@ grepchk "agent-models/wired-build" 'cfg agent-model build' "$REPO_DIR/setup-open
 awk '/^detect_go_auth\(\) \{/{f=1} f{print} f&&/^\}$/{exit}' "$REPO_DIR/setup-opencode.sh" > "$WORK/agents.sh"
 awk '/^write_agent_models\(\) \{/{f=1} f{print} f&&/^\}$/{exit}' "$REPO_DIR/setup-opencode.sh" >> "$WORK/agents.sh"
 AGENT_OUT=$(HOME="$WORK/mhome" bash -c '. "$1"; cfg(){ echo "$*"; }; write_agent_models' _ "$WORK/agents.sh")
-chk "agent-models/go-plan" "agent-model plan opencode-go/glm-5.3" "$(printf '%s\n' "$AGENT_OUT" | sed -n '1p')"
-chk "agent-models/go-build" "agent-model build opencode-go/glm-5.3-flash" "$(printf '%s\n' "$AGENT_OUT" | sed -n '2p')"
+chk "agent-models/go-plan" "agent-model plan opencode-go/glm-5.3 --replace-default opencode/big-pickle" "$(printf '%s\n' "$AGENT_OUT" | sed -n '1p')"
+chk "agent-models/go-build" "agent-model build opencode-go/glm-5.3-flash --replace-default opencode/big-pickle" "$(printf '%s\n' "$AGENT_OUT" | sed -n '2p')"
 cfg agent-model plan custom/keep-me >/dev/null
 cfg agent-model plan opencode-go/glm-5.3 >/dev/null
 chk "agent-models/no-clobber" "custom/keep-me" "$(node -pe 'JSON.parse(require("fs").readFileSync("opencode.json","utf8")).agent.plan.model')"
+# Connecting Go after a keyless install must upgrade the generated Big Pickle
+# fallback, but a model the user chose must still survive.
+cfg agent-model build opencode/big-pickle >/dev/null
+cfg agent-model build opencode-go/glm-5.3-flash --replace-default opencode/big-pickle >/dev/null
+chk "agent-models/replaces-fallback" "opencode-go/glm-5.3-flash" "$(node -pe 'JSON.parse(require("fs").readFileSync("opencode.json","utf8")).agent.build.model')"
+node -e 'const fs=require("fs");const c=JSON.parse(fs.readFileSync("opencode.json","utf8"));delete c.agent.build.model;fs.writeFileSync("opencode.json",JSON.stringify(c))'
+cfg agent-model build custom/keep-me >/dev/null
+cfg agent-model build opencode-go/glm-5.3-flash --replace-default opencode/big-pickle >/dev/null
+chk "agent-models/keeps-custom-with-replace" "custom/keep-me" "$(node -pe 'JSON.parse(require("fs").readFileSync("opencode.json","utf8")).agent.build.model')"
 
 # 24. bootstrap: "already installed?" must see BOTH proot-distro layouts.
 # The 2026 Python rewrite moved containers from installed-rootfs/<alias> to
@@ -483,7 +493,7 @@ chk "r1/pin-overridable" "latest" "$(export OPENCODE_VERSION=latest; eval "$(gre
 # never re-introduces a Termux bind or Termux-side password file
 chk "r2/oc-syntax" "0" "$(bash -n "$REPO_DIR/bin/oc" >/dev/null 2>&1; echo $?)"
 grepchk "r2/oc-server-password" 'OPENCODE_SERVER_PASSWORD' "$REPO_DIR/bin/oc"
-grepchk "r2/oc-user-flag" 'proot-distro login --user' "$REPO_DIR/bin/oc"
+grepchk "r2/oc-user-flag" 'proot-distro login --isolated --user' "$REPO_DIR/bin/oc"
 grepchk "r2/oc-user-generic" 'OC_ANDROID_USER:-root' "$REPO_DIR/bin/oc"
 grepchk "r2/oc-env-file" 'opencode-android/oc\.env' "$REPO_DIR/bin/oc"
 grepchk "r2/oc-pin-path" '\.opencode/bin:\$PATH' "$REPO_DIR/bin/oc"
@@ -537,6 +547,35 @@ SD_LINE=$(grep -n '^SCRIPT_DIR=""' "$REPO_DIR/bootstrap.sh" | head -1 | cut -d: 
 chk "bootstrap/script-dir-before-oc" "yes" "$([ -n "$OC_LINE" ] && [ -n "$SD_LINE" ] && [ "$SD_LINE" -lt "$OC_LINE" ] && echo yes || echo no)"
 grepchk "bootstrap/oc-staged" 'oc_tmp' "$REPO_DIR/bootstrap.sh"
 grepchk "bootstrap/oc-syntax-checked" 'bash -n "\$oc_tmp"' "$REPO_DIR/bootstrap.sh"
+
+# 37c. first-install hardening (install-path audit):
+# - tmux is installed even when proot-distro already exists (previously it was
+#   only installed inside the proot-distro-missing branch, so `oc` failed);
+# - a failed container login must not print "Done";
+# - a default configured project is created, so bare `oc` is not an empty /root;
+# - re-runs must not delete the project that holds the config backups;
+# - the container command must not consume the piped bootstrap script on stdin.
+grepchk "bootstrap/tmux-probed" 'command -v tmux' "$REPO_DIR/bootstrap.sh"
+grepchk "bootstrap/tmux-installed" 'pkg install -y tmux' "$REPO_DIR/bootstrap.sh"
+grepchk "bootstrap/checks-container-status" 'Setup inside \$DISTRO failed' "$REPO_DIR/bootstrap.sh"
+grepchk "bootstrap/default-project" 'mkdir -p /root/code/app' "$REPO_DIR/bootstrap.sh"
+nogrepchk "bootstrap/no-rm-project" 'rm -rf "\$ROOTFS/root/opencode-android"' "$REPO_DIR/bootstrap.sh"
+grepchk "bootstrap/stays-off-stdin" '< /dev/null' "$REPO_DIR/bootstrap.sh"
+
+# 37d. oc: bare `oc` opens the configured default project (not the container
+# home), `oc help` works, and `oc web` takes the same wake lock as the TUI.
+grepchk "oc/default-project" 'OC_ANDROID_PROJECT:-/root/code/app' "$REPO_DIR/bin/oc"
+grepchk "oc/default-config-check" 'opencode\.json' "$REPO_DIR/bin/oc"
+chk "oc/help-word" "usage" "$(HOME="$WORK" bash "$REPO_DIR/bin/oc" help 2>/dev/null | cut -d: -f1)"
+chk "oc/web-wake-lock" "yes" "$([ "$(grep -c 'termux-wake-lock' "$REPO_DIR/bin/oc")" -ge 2 ] && echo yes || echo no)"
+# The real sandbox flag: default proot-distro login binds Termux home and
+# /sdcard. Both the helper and the tmux backend must pass --isolated.
+chk "oc/isolated-logins" "2" "$(grep -c 'proot-distro login --isolated' "$REPO_DIR/bin/oc")"
+grepchk "bootstrap/isolated-login" 'proot-distro login --isolated' "$REPO_DIR/bootstrap.sh"
+
+# 37e. setup must exit non-zero when a core step (opencode/base config/
+# security/agent models) fails, so bootstrap cannot report a broken install.
+grepchk "setup/core-failure-exit" 'Core setup incomplete' "$REPO_DIR/setup-opencode.sh"
 
 # 38. rework R8: no secrets reach opencode.json or the generators
 nogrepchk "r8/no-server-password-in-json" 'OPENCODE_SERVER_PASSWORD' opencode.json

@@ -142,17 +142,19 @@ bash -n <script>.sh         # syntax check for any Bash edit
   `GO_MODEL`/`GO_SMALL_MODEL` only apply when Go auth is detected. Primary
   agents are pinned by `write_agent_models` after ECC: plan = `glm-5.3`,
   build = `glm-5.3-flash` (`GO_PLAN_MODEL`/`GO_BUILD_MODEL`), and
-  `cfg agent-model` uses `??=` so a model chosen in `/models` survives
-  re-runs.
+  `cfg agent-model` keeps a model chosen in `/models` but may replace the
+  generated `opencode/big-pickle` fallback when Go auth appears later.
 - Secure posture is deliberate: `share: disabled`, `autoupdate: false`,
   `server.mdns: false`, deny list for destructive bash. Don't relax it in
   defaults; `UNLOCK=1` is the opt-in.
 - The proot container is the real security boundary; deny rules are a
-  seatbelt. Never add `--termux-home` binds to logins.
+  seatbelt. Every daily login must pass `--isolated`; a plain login binds
+  Termux home and `/sdcard`. Never add `--termux-home` binds either.
 
 ## OpenCode v2 compatibility
 
-The repo targets **both runtimes (v1 + v2)**; nothing here is v2-only. v2 loads
+The generated config stays **v1/v2 portable**; the installer and `oc` target
+**v1** (pinned `1.19.6`), because v2's Android TUI renderer is fragile. v2 loads
 plugins from `.opencode/plugins/` exactly like v1 (auto-discovery). A
 local file listed in `plugin`/`plugins` is instead resolved as an npm spec and
 fails with `NpmInstallFailedError`. Policy: **never list local plugin files**;

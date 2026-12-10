@@ -137,7 +137,7 @@ fi
 # Node inside the proot distro, never on Termux's Android-hostile Node.
 if [ "$(node -p 'process.platform')" = "android" ]; then
   fail "Node here reports platform=android (Termux Node). This setup must run inside"
-  echo "  proot-distro with a Linux Node:  proot-distro login ubuntu"
+  echo "  proot-distro with a Linux Node:  proot-distro login --isolated ubuntu"
   echo "  then:  curl -fsSL https://deb.nodesource.com/setup_20.x | bash - && apt install -y nodejs"
   exit 1
 fi
@@ -341,9 +341,11 @@ try {
         const envvar = args[i] === '--bearer-env' ? args[i + 1] : args[i + 2];
         const val = envvar ? process.env[envvar] : '';
         if (val) {
+          // Keep the secret out of the generated file: OpenCode substitutes
+          // {env:VAR} from the runtime environment when it loads the config.
           entry.headers ??= {};
           entry.headers[args[i] === '--bearer-env' ? 'Authorization' : args[i + 1]] =
-            args[i] === '--bearer-env' ? `Bearer ${val}` : val;
+            args[i] === '--bearer-env' ? `Bearer {env:${envvar}}` : `{env:${envvar}}`;
         }
         i += args[i] === '--bearer-env' ? 1 : 2;
       }
@@ -356,10 +358,18 @@ try {
     // hasOwn: inherited keys (__proto__, constructor) must not report a removal.
     if (c.mcp && Object.hasOwn(c.mcp, name)) { delete c.mcp[name]; save(c); console.log('removed: mcp/' + name); }
   }
-  else if (cmd === 'agent-model') {       // args: name model  (never clobber)
+  else if (cmd === 'agent-model') {       // args: name model [--replace-default OLD]
     const [name, model] = args; const c = load();
-    if (!name || !model) { console.error('usage: cfg agent-model <name> <model>'); process.exit(2); }
-    c.agent ??= {}; c.agent[name] ??= {}; c.agent[name].model ??= model; save(c);
+    if (!name || !model) { console.error('usage: cfg agent-model <name> <model> [--replace-default OLD]'); process.exit(2); }
+    const ri = args.indexOf('--replace-default');
+    const old = ri > -1 ? args[ri + 1] : null;
+    c.agent ??= {}; c.agent[name] ??= {};
+    // ??= keeps a model the user chose. A known generated fallback (Big Pickle)
+    // is replaceable, so connecting Go later actually upgrades plan/build.
+    if (c.agent[name].model == null || (old !== null && c.agent[name].model === old)) {
+      c.agent[name].model = model;
+    }
+    save(c);
   }
   else if (cmd === 'security') {          // args: secure|unlock|keep
     const [mode] = args; const c = load();
@@ -656,7 +666,7 @@ file short: it is loaded on every turn.
 - No secrets in code or in `opencode.json`. Use env vars, `{env:VAR}`,
   `--bearer-env`, or `--header`; values resolve at runtime.
 - Quote shell variables; never interpolate untrusted paths unquoted.
-- Never add `--termux-home` binds: the proot container is the security boundary.
+- Never add `--termux-home` binds and never drop `--isolated`: the proot container is the security boundary.
 - Keep secure defaults (share disabled, autoupdate off, mdns off, destructive
   bash denied). `UNLOCK=1` is the only opt-in.
 - Found a security issue? Stop, fix it, report it.
@@ -786,8 +796,8 @@ write_agent_models() {
   else
     build_model="opencode/big-pickle"
   fi
-  cfg agent-model plan  "$plan_model"
-  cfg agent-model build "$build_model"
+  cfg agent-model plan  "$plan_model" --replace-default opencode/big-pickle
+  cfg agent-model build "$build_model" --replace-default opencode/big-pickle
 }
 
 # ---------- 6. MCP servers (all remote, no JSON-inlined secrets) ----------
@@ -1024,6 +1034,20 @@ if printf '%s\n' "${RESULTS[@]}" | grep -q 'config doctor: FAILED' || printf '%s
   exit 1
 fi
 
+# Core steps are not optional: if opencode or the base config failed, a caller
+# (notably bootstrap.sh) must not report success. Optional extras (GSD, ECC,
+# graphify, obsidian) stay warnings so one network flake does not fail install.
+critical=0
+for r in "${RESULTS[@]}"; do
+  case "$r" in
+    'opencode: FAILED'|'base config: FAILED'|'security profile: FAILED'|'agent models: FAILED') critical=1 ;;
+  esac
+done
+if [ "$critical" = 1 ]; then
+  fail "Core setup incomplete (see FAILED lines above). Fix the cause and re-run."
+  exit 1
+fi
+
 cat <<EOF
 
 Ready. Next:
@@ -1046,6 +1070,7 @@ Tips:
     under "## Project notes" in AGENTS.md — it is loaded every turn.
   - Session without approval prompts:  UNLOCK=1 bash setup-opencode.sh   (re-run doctor after: DOCTOR_ONLY=1 bash setup-opencode.sh)
   - Something broke later?  DOCTOR_ONLY=1 bash setup-opencode.sh
-  - Keep this project out of reach? The proot container is your sandbox — do NOT
-    add --termux-home binds if you care about your main files. (see docs/SECURITY.md)
+  - Keep this project out of reach? The proot container is your sandbox only
+    with --isolated; a plain login mounts Termux home and /sdcard. oc always
+    uses --isolated. Never add --termux-home binds (see docs/SECURITY.md).
 EOF

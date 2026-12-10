@@ -1,6 +1,6 @@
 # AGENTS.md — opencode-android
 
-Scripts-only repo: Bash + one Node script (`cfg.cjs`) embedded in a Bash heredoc in `setup-opencode.sh`. No manifests, linters, or CI. **Full invariants and design history: `docs/MAINTAINING.md` — read before changing setup logic.**
+Scripts-only: Bash + embedded Node (`cfg.cjs` in `setup-opencode.sh`). No manifests, linters, or CI. **Invariants and history: `docs/MAINTAINING.md` — read before changing setup logic.**
 
 ## Verify before claiming done
 `bash -n <script>.sh`; `bash tests/run-tests.sh` → final line `PASS=<n> FAIL=0`; `DOCTOR_ONLY=1 bash setup-opencode.sh` when config generation changed. Bugs that cost a debugging session get a regression test.
@@ -9,7 +9,7 @@ Scripts-only repo: Bash + one Node script (`cfg.cjs`) embedded in a Bash heredoc
 - No secrets in code or `opencode.json` — env vars / `{env:VAR}` / `--bearer-env`, resolved at runtime.
 - `opencode.json`, `.opencode/`, `graphify-out/`, `.planning/graphs/` are generated and gitignored: edit the generator, never the artifact.
 - Setup stays idempotent: re-runs repair config, never clobber user model/permission choices (`cfg` uses `??=`).
-- Secure defaults are deliberate (share off, autoupdate off, mdns off, destructive bash denied); `UNLOCK=1` is the only opt-in. Never add `--termux-home` binds — proot is the security boundary.
+- Secure defaults are deliberate (share off, autoupdate off, mdns off, destructive bash denied); `UNLOCK=1` is the only opt-in. Never add `--termux-home` binds, and never drop `--isolated` from a daily login — proot is the security boundary.
 - Read `opencode.json` tolerantly (JSONC, trailing commas, merged roots); keep `plugin` == `plugins` (`syncPlugins()`).
 
 ## graphify

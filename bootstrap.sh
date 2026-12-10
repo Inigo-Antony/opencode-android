@@ -11,11 +11,16 @@
 # Repo override (point it at your fork):
 #   OC_ANDROID_REPO=https://github.com/YOUR-USER/opencode-android bootstrap.sh
 #
-# Security note: the container is mounted WITHOUT your Termux home (no
-# --termux-home). That is the point — opencode and every command it runs
-# cannot see or touch your main Termux/Android files. docs/SECURITY.md
+# Security note: every container login uses --isolated, so the Termux home,
+# /sdcard and Android app data are NOT mounted. That is the point — opencode and
+# every command it runs cannot see or touch your main Termux/Android files.
+# docs/SECURITY.md
 
 set -uo pipefail
+
+# Termux always exports PREFIX, but default it so `set -u` cannot abort an
+# unusual invocation (env -i, a wrapper that scrubs the environment, ...).
+PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 
 DISTRO="${OC_ANDROID_DISTRO:-ubuntu}"
 REPO_URL="${OC_ANDROID_REPO:-https://github.com/Inigo-Antony/opencode-android}"
@@ -37,13 +42,20 @@ if [ -z "${TERMUX_VERSION:-}" ] && [ ! -d "/data/data/com.termux" ]; then
   fail "This script must run in Termux (not inside a proot session, not on regular Linux)."
   exit 1
 fi
-command -v proot-distro >/dev/null 2>&1 || {
-  log "Installing proot-distro + tmux (rework R2: tmux keeps the opencode backend alive)"
-  if pkg update -y && pkg install -y proot-distro tmux; then :; else
-    fail "pkg install proot-distro tmux failed"
+if ! command -v proot-distro >/dev/null 2>&1; then
+  log "Installing proot-distro"
+  if pkg update -y && pkg install -y proot-distro; then :; else
+    fail "pkg install proot-distro failed"
     exit 1
   fi
-}
+fi
+# tmux is required by `oc` and is separate from proot-distro: users who already
+# have proot-distro (very common) must still get tmux, and a re-run after a
+# failed first attempt must repair it.
+if ! command -v tmux >/dev/null 2>&1; then
+  log "Installing tmux (keeps the opencode backend alive)"
+  pkg install -y tmux || { fail "pkg install tmux failed"; exit 1; }
+fi
 
 # ---------- oc: Termux-side launcher (rework R2) ----------
 # Installed to $PREFIX/bin so `oc` works from any Termux prompt. When piped
@@ -67,8 +79,8 @@ else
   fi
 fi
 bash -n "$oc_tmp" || { rm -f "$oc_tmp"; fail "downloaded bin/oc is not valid shell"; exit 1; }
-mv -f "$oc_tmp" "$PREFIX/bin/oc"
-chmod 755 "$PREFIX/bin/oc"
+mv -f "$oc_tmp" "$PREFIX/bin/oc" || { rm -f "$oc_tmp"; fail "could not install $PREFIX/bin/oc"; exit 1; }
+chmod 755 "$PREFIX/bin/oc" || { fail "could not chmod $PREFIX/bin/oc"; exit 1; }
 
 # ---------- distro ----------
 # proot-distro's 2026 Python rewrite moved containers from
@@ -104,9 +116,12 @@ done
 if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/setup-opencode.sh" ]; then
   if [ -n "$ROOTFS" ]; then
     log "Copying opencode-android files into the container"
-    rm -rf "$ROOTFS/root/opencode-android"
+    # Copy over, never rm -rf: on the one-liner layout this directory is also
+    # the project that holds opencode.json.orig/.bak, and a re-run must not
+    # destroy the config backups the setup promises to keep.
     mkdir -p "$ROOTFS/root/opencode-android"
-    cp -R "$SCRIPT_DIR/." "$ROOTFS/root/opencode-android/"
+    cp -R "$SCRIPT_DIR/." "$ROOTFS/root/opencode-android/" \
+      || { fail "could not copy the repo into the container"; exit 1; }
   else
     log "Container rootfs not found on disk (proot-distro layout unknown);"
     log "the container will clone $REPO_URL instead"
@@ -117,29 +132,47 @@ fi
 
 # ---------- first login: deps + setup ----------
 log "Setting up inside $DISTRO (this installs curl, git, Node and opencode — several minutes)"
-proot-distro login "$DISTRO" -- /bin/bash -lc "set -e
+# `oc` starts the backend in the configured project, so create a default project
+# instead of leaving users in /root (which has no generated config). setup runs
+# per project by design; this is the project `oc` opens when no path is given.
+if ! proot-distro login --isolated "$DISTRO" -- /bin/bash -lc "set -eo pipefail
+  export DEBIAN_FRONTEND=noninteractive
   apt-get update -y || apt update -y
   apt-get install -y curl git ca-certificates python3-pip pipx || apt-get install -y curl git ca-certificates
   curl -fsSL https://deb.nodesource.com/setup_20.x | bash - >/dev/null
   apt-get install -y nodejs
-  if [ -d /root/opencode-android ]; then
-    cd /root/opencode-android && bash setup-opencode.sh
-  else
-    if [ -n "$BRANCH" ]; then
-      git clone --depth 1 -b "$BRANCH" "$REPO_URL" /root/opencode-android
+  if [ ! -d /root/opencode-android ]; then
+    if [ -n \"$BRANCH\" ]; then
+      git clone --depth 1 -b \"$BRANCH\" \"$REPO_URL\" /root/opencode-android
     else
-      git clone --depth 1 "$REPO_URL" /root/opencode-android
+      git clone --depth 1 \"$REPO_URL\" /root/opencode-android
     fi
-    cd /root/opencode-android && bash setup-opencode.sh
   fi
-"
+  cd /root/opencode-android
+  [ -d .git ] || git init -q
+  mkdir -p /root/code/app
+  cd /root/code/app
+  [ -d .git ] || git init -q
+  bash /root/opencode-android/setup-opencode.sh
+" < /dev/null
+then
+  :
+else
+  fail "Setup inside $DISTRO failed (see the output above)."
+  echo "  If apt or git could not reach the network, fix DNS in the container:" >&2
+  echo "  echo 'nameserver 8.8.8.8' > /etc/resolv.conf   (then re-run bootstrap)" >&2
+  exit 1
+fi
 
 echo
-log "Done. To use:"
-echo "  oc                                # wake-lock + backend + TUI (from Termux)"
+log "Done. Default project: /root/code/app"
+echo "  oc                                # wake-lock + backend + TUI in the default project"
+echo "  oc web                            # backend + browser URL and credentials"
 echo "  oc status | oc stop               # check or stop the backend"
 echo
-echo "One-project-per-repo?  cd to the repo inside proot and re-run:  bash /root/opencode-android/setup-opencode.sh"
+echo "Your own project?  inside proot:  mkdir -p /root/code/myapp && cd /root/code/myapp && git init"
+echo "                   then:          bash /root/opencode-android/setup-opencode.sh"
+echo "                   from Termux:   oc /root/code/myapp"
 echo
 echo "Phone tips:"
 echo "  - signal 9 (Android phantom process killer) is NOT fixed by wake lock;"

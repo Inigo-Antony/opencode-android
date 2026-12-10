@@ -31,6 +31,9 @@ DISTRO="${OC_ANDROID_DISTRO:-ubuntu}"
 OC_USER="${OC_ANDROID_USER:-root}"
 SESSION="${OC_ANDROID_SESSION:-oc}"
 PORT="${OC_ANDROID_PORT:-4096}"
+# Project opened by `oc` when no path is supplied. bootstrap creates and
+# configures this directory; override it in ~/.config/opencode-android/oc.env.
+PROJECT="${OC_ANDROID_PROJECT:-/root/code/app}"
 URL="http://127.0.0.1:$PORT"
 
 # These values are interpolated into a tmux `sh -c` command string. Validate
@@ -42,6 +45,13 @@ case "$OC_USER$DISTRO$SESSION" in
     exit 2
     ;;
 esac
+# A project path is interpolated into a container shell test; allow only a
+# conservative container-absolute path, otherwise fall back to the home dir.
+case "$PROJECT" in
+  ''|*[!A-Za-z0-9/._-]*) PROJECT="" ;;
+  /*) ;;
+  *) PROJECT="" ;;
+esac
 case "$PORT" in
   ''|*[!0-9]*) echo "oc: invalid OC_ANDROID_PORT" >&2; exit 2 ;;
 esac
@@ -49,9 +59,11 @@ esac
 port_up() { timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$PORT" 2>/dev/null; }
 
 in_distro() {  # run a shell command inside the container as $OC_USER
+  # --isolated is the actual boundary: the default proot-distro login binds
+  # /sdcard and the Termux app data (including Termux home). Never drop it.
   # Payloads are single-quoted at call sites: $HOME/$PATH must expand on the
   # CONTAINER side (the dev user's home), never on the Termux side.
-  proot-distro login --user "$OC_USER" "$DISTRO" -- /bin/bash -c "$1"
+  proot-distro login --isolated --user "$OC_USER" "$DISTRO" -- /bin/bash -c "$1"
 }
 
 ensure_password() {  # generated once inside the container (umask 177 = 600)
@@ -73,7 +85,7 @@ backend_start() {  # reuse the running server when the port answers
   # The payload stays single-quoted at the tmux layer too, or tmux's sh would
   # expand $HOME to the TERMUX home.
   tmux new-session -d -s "$SESSION" \
-    "proot-distro login --user '$OC_USER' '$DISTRO' -- /bin/bash -c '$webcmd'"
+    "proot-distro login --isolated --user '$OC_USER' '$DISTRO' -- /bin/bash -c '$webcmd'"
   for _ in $(seq 1 15); do port_up && return 0; sleep 1; done
   echo "backend did not come up; inspect: tmux attach -t $SESSION" >&2
   return 1
@@ -89,10 +101,29 @@ attach_tui() {  # optional container-side project directory
   in_distro '[ -f "$HOME/.oc-server.env" ] && . "$HOME/.oc-server.env"; export PATH="$HOME/.opencode/bin:$PATH"; exec opencode attach '"$URL"' '"$dirflag"
 }
 
+# Pick the configured default project. Older installs configured the tool
+# checkout itself, so fall back to that before opening the container home.
+default_project() {
+  local p
+  for p in "$PROJECT" /root/opencode-android; do
+    [ -n "$p" ] || continue
+    if in_distro "[ -f '$p/opencode.json' ]"; then
+      printf '%s\n' "$p"
+      return 0
+    fi
+  done
+  return 1
+}
+
 start_tui() {  # optional container-side project directory
+  local project="${1:-}"
   command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock
+  if [ -z "$project" ]; then
+    project="$(default_project)" || project=""
+    [ -n "$project" ] && echo "oc: opening $project" >&2
+  fi
   backend_start || exit 1
-  attach_tui "${1:-}"
+  attach_tui "$project"
 }
 
 case "${1:-}" in
@@ -100,6 +131,7 @@ case "${1:-}" in
     start_tui "${2:-}"
     ;;
   web)
+    command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock
     backend_start || exit 1
     echo "$URL"
     ensure_password
@@ -147,7 +179,7 @@ case "${1:-}" in
       exit 1
     fi
     ;;
-  -h|--help)
+  -h|--help|help)
     echo "usage: oc [<project-dir>|tui [project-dir]|web|status|stop|backup]"
     exit 0
     ;;

@@ -9,13 +9,15 @@ Everything the agent does — opencode itself, every Bash tool call, every plugi
 every MCP server you wire — runs inside a proot Ubuntu userland. proot translates
 syscalls in user space (no root involved). Without root on Android there is no
 path out of that userland, and we deliberately do **not** bind-mount your Termux
-home:
+home or Android storage:
 
-- `proot-distro login ubuntu` (as this repo does) mounts only the distro itself.
-- Your `$HOME` in Termux, `/sdcard`, `/storage` and app data are invisible to
-  everything running inside the container unless you later add a `--bind` /
-  `--termux-home` flag yourself. **If file security is the point, never re-login
-  with `--termux-home`.**
+- `proot-distro login --isolated ubuntu` (as `oc` and bootstrap do) mounts the
+  distro itself plus `/dev`, `/proc` and `/sys`; the host's Android dirs and
+  Termux app data are skipped.
+- A **plain** `proot-distro login ubuntu` is different: it binds `/sdcard`,
+  `/storage`, and Termux app paths (including `$HOME`) when Android grants
+  storage access. Never use it for daily work. If file security is the point,
+  neither drop `--isolated` nor add `--termux-home`.
 - Symmetric isolation: the phone's OS can't be scripted from inside either, and
   nothing you run inside can auto-start (no systemd, no init) — a compromise
   inside cannot persist across container sessions.
@@ -44,10 +46,12 @@ explicit overwrite; `SECURITY_PROFILE=keep` changes nothing).
 ### 3. Secret hygiene
 - Model API keys live only in opencode's own auth store (`opencode` → `/connect`,
   saved to `auth.json` inside the container) — never in JSON you might commit.
-- MCP keys go in `.env` (auto added to `.gitignore`) and are attached as request
-  headers at startup. We do **not** put `{env:...}` substitutions into MCP URLs:
-  URL-embedded env keys are known to break OpenCode's substitution, and keys
-  hard-coded into config files end up in commits.
+- MCP keys are read from `.env` (auto added to `.gitignore`) by setup. When
+  `cfg mcp` is given `--bearer-env`/`--header`, the generated config stores a
+  `{env:VAR}` reference, not the value; export that variable in the container
+  when OpenCode runs (for example in `~/.oc-server.env`, which `oc` sources).
+  We do **not** put `{env:...}` substitutions into MCP URLs: URL-embedded env
+  keys are known to break OpenCode's substitution.
 - `share` disabled + `.env` git-ignored means one-vector prompt exfiltration
   (model quoting your secrets into a shared/webfetched page) has fewer channels.
 
